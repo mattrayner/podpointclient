@@ -1,4 +1,5 @@
 """PodPoint Basic API Client."""
+import asyncio
 import logging
 from typing import Callable, Dict, Any, List, Union
 from datetime import datetime, timedelta
@@ -161,7 +162,10 @@ class PodPointClient:
         if response.status == 201:
             return True
 
-        text = await response.text()
+        try:
+            text = await response.text()
+        except (aiohttp.ClientError, asyncio.TimeoutError) as exception:
+            text = f"(unreadable body: {exception!r})"
         _LOGGER.warning(
             "Expected to recieve 201 status code when creating schedules. Got (%s) - %s",
             response.status,
