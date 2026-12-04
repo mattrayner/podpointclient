@@ -1,6 +1,6 @@
 from datetime import datetime, timedelta
 from timeit import repeat
-from podpointclient.errors import SessionError
+from podpointclient.errors import APIError, SessionError
 from podpointclient.helpers.session import Session
 import aiohttp
 import asyncio
@@ -59,10 +59,12 @@ async def test_session_json_error():
         async with aiohttp.ClientSession() as session:
             session = Session(email='test@example.com', password='foo',access_token='1234', session=session)
 
-            with pytest.raises(SessionError) as exc_info:   
+            with pytest.raises(APIError) as exc_info:   
                 await session.create()
 
-            assert "Session Error (200) - Error processing session response. Unable to find key: 'id' within json." in str(exc_info.value)
+            assert "Error processing session response (200). Unable to find key: 'id' within json." in str(exc_info.value)
+            assert not isinstance(exc_info.value, SessionError)
+            assert exc_info.value.status == 200
 
 
 def test_session_error_keeps_the_status():

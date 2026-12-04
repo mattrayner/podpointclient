@@ -7,13 +7,15 @@ from typing import Callable
 
 import aiohttp
 
-from ..errors import APIError, AuthError, MfaError, MfaInvalidCode, MfaRequired, SessionError
+from ..errors import (
+    APIError, ApiServerError, AuthError, MfaError, MfaInvalidCode, MfaRequired, SessionError
+)
 from .session import Session
 from ..endpoints import (
     GOOGLE_BASE_URL, PASSWORD_VERIFY, GOOGLE_TOKEN_BASE_URL, TOKEN,
     MFA_START, MFA_FINALIZE,
 )
-from .functions import HEADERS, async_read_json
+from .functions import HEADERS, async_read_json, is_temporary_error
 from .api_wrapper import APIWrapper
 
 _LOGGER: logging.Logger = logging.getLogger(__package__)
@@ -113,7 +115,10 @@ class Auth():
             if session_created is False:
                 self.access_token_expiry = None
                 # Not a SessionError: nothing suggests the credentials are bad
-                raise APIError("No session data in response from Pod Point")
+                raise APIError(
+                    "No session data in response from Pod Point",
+                    status=session.response_status
+                )
 
             self.session = session
 
@@ -165,7 +170,9 @@ class Auth():
 
             json = await async_read_json(response)
             if json is None:
-                raise APIError("Empty authentication response from Pod Point")
+                raise APIError(
+                    "Empty authentication response from Pod Point", status=response.status
+                )
             if not refresh and json.get("mfaPendingCredential"):
                 self._prepare_mfa(json)
                 raise MfaRequired()
@@ -183,16 +190,18 @@ class Auth():
                 _LOGGER.debug("Received authentication token response")
         except AuthError as exception:
             raise exception
+        # The credentials were accepted, so a malformed response is not an AuthError
         except KeyError as exception:
-            raise AuthError(
-                response.status,
-                f"Error processing access token response. {exception} not found in json."
+            raise APIError(
+                f"Error processing access token response ({response.status}). "
+                f"{exception} not found in json.",
+                status=response.status
             ) from exception
         except (TypeError, ValueError) as exception:
-            raise AuthError(
-                response.status,
-                f"Error processing access token response. \
-When calculating expiry date, got: {exception}."
+            raise APIError(
+                f"Error processing access token response ({response.status}). \
+When calculating expiry date, got: {exception}.",
+                status=response.status
             ) from exception
         except APIError as exception:
             raise exception
@@ -228,11 +237,15 @@ When calculating expiry date, got: {exception}."
         if not self._mfa_pending_credential:
             raise MfaError(400, "No pending two-step verification")
         self._mfa_session_info = None
-        response = await self._mfa_request(MFA_START, {
-            "mfaPendingCredential": self._mfa_pending_credential,
-            "mfaEnrollmentId": self._mfa_enrollment_id,
-            "phoneSignInInfo": {},
-        })
+        try:
+            response = await self._mfa_request(MFA_START, {
+                "mfaPendingCredential": self._mfa_pending_credential,
+                "mfaEnrollmentId": self._mfa_enrollment_id,
+                "phoneSignInInfo": {},
+            })
+        except ApiServerError as exception:
+            # Callers expect only MfaError when starting the challenge
+            raise MfaError(exception.status, "Verification request failed") from exception
         self._mfa_session_info = response.get("phoneResponseInfo", {}).get("sessionInfo")
         if not self._mfa_session_info:
             raise MfaError(200, "Missing SMS session")
@@ -262,14 +275,20 @@ When calculating expiry date, got: {exception}."
             async with self._session.post(
                 url, json=body, timeout=aiohttp.ClientTimeout(total=10)
             ) as response:
+                # Rate limiting and server errors are worth retrying, whatever the body
+                if is_temporary_error(response.status, None):
+                    raise ApiServerError(response.status, "Verification request failed")
                 try:
                     payload = await response.json()
-                except ValueError:
+                except (ValueError, aiohttp.ContentTypeError):
                     raise MfaError(response.status, "Invalid verification response") from None
                 if not isinstance(payload, dict):
                     raise MfaError(response.status, "Invalid verification response")
                 if response.status != 200:
-                    if payload.get("error", {}).get("message") == "INVALID_CODE":
+                    if is_temporary_error(response.status, payload):
+                        raise ApiServerError(response.status, "Verification request failed")
+                    error = payload.get("error")
+                    if isinstance(error, dict) and error.get("message") == "INVALID_CODE":
                         raise MfaInvalidCode(response.status, "Incorrect verification code")
                     raise MfaError(response.status, "Verification request failed")
                 return payload

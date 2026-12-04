@@ -3,7 +3,7 @@ from contextlib import asynccontextmanager
 from unittest.mock import AsyncMock
 from urllib import response
 import aiohttp
-from podpointclient.errors import APIError, ApiConnectionError, AuthError, SessionError
+from podpointclient.errors import APIError, ApiConnectionError, ApiServerError, AuthError, SessionError
 from podpointclient.helpers.api_wrapper import APIWrapper
 from podpointclient.helpers.functions import async_read_json
 import pytest
@@ -76,6 +76,29 @@ async def test_401(aiohttp_client):
         await wrapper.get("https://google.com/api/v1/test", headers={}, params={"foo": "bar"})
 
       assert "(401, 'AuthError')" in str(exc_info.value)
+      assert 401 == exc_info.value.status
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", [429, 500, 502, 503])
+@pytest.mark.parametrize("exception_class", [APIError, AuthError, SessionError])
+async def test_temporary_errors(status, exception_class):
+  with aioresponses() as m:
+    m.get('https://google.com/api/v1/test', status=status, body="busy")
+
+    async with aiohttp.ClientSession() as session:
+      wrapper = APIWrapper(session)
+
+      with pytest.raises(ApiServerError, match=rf"Server Error \({status}\) - busy") as exc_info:
+        await wrapper.get("https://google.com/api/v1/test", headers={}, exception_class=exception_class)
+
+      assert status == exc_info.value.status
+      assert isinstance(exc_info.value, ApiConnectionError)
+      assert not isinstance(exc_info.value, (AuthError, SessionError))
+
+def test_connection_error_status():
+  assert ApiConnectionError("down").status is None
+  assert ApiConnectionError("down", status=502).status == 502
+  assert APIError("generic").status is None
 
 @pytest.mark.asyncio     
 async def test_connection_errors(aiohttp_client):
