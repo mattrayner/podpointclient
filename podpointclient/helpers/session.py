@@ -1,9 +1,9 @@
 """Session module handled session lifecycle"""
 import logging
 import aiohttp
-from .functions import auth_headers
+from .functions import async_read_json, auth_headers
 
-from ..errors import SessionError
+from ..errors import APIError, SessionError
 from ..endpoints import API_BASE_URL, SESSIONS
 from .api_wrapper import APIWrapper
 
@@ -40,15 +40,17 @@ class Session:
                 exception_class=SessionError
             )
 
-            json = await response.json()
+            json = await async_read_json(response)
 
             if self._http_debug:
                 _LOGGER.debug(json)
 
-            if json.get('sessions', None):
+            if json and json.get('sessions', None):
                 self.user_id = json['sessions']['user_id']
                 self.session_id = json['sessions']['id']
                 return_value = True
+        except TypeError as exception:
+            raise APIError("Unexpected session data from Pod Point") from exception
         except KeyError as exception:
             raise SessionError(
                 response.status,

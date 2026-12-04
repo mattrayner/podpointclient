@@ -13,7 +13,7 @@ from ..endpoints import (
     GOOGLE_BASE_URL, PASSWORD_VERIFY, GOOGLE_TOKEN_BASE_URL, TOKEN,
     MFA_START, MFA_FINALIZE,
 )
-from .functions import HEADERS
+from .functions import HEADERS, async_read_json
 from .api_wrapper import APIWrapper
 
 _LOGGER: logging.Logger = logging.getLogger(__package__)
@@ -77,7 +77,7 @@ class Auth():
     async def _async_update_session(self) -> bool:
         try:
             _LOGGER.debug('Updating access token')
-            refresh = bool(self.refresh_token) or self.access_token_expired()
+            refresh = bool(self.refresh_token)
             try:
                 access_token_updated: bool = await self.__update_access_token(refresh=refresh)
             except AuthError as exception:
@@ -94,28 +94,36 @@ class Auth():
                 self.access_token_expiry
             )
 
-            self.session = Session(
+            self._report_refresh_token()
+            session = Session(
                 email=self.email,
                 password=self.password,
                 access_token=self.access_token,
                 session=self._session,
                 http_debug=self._http_debug
             )
-            self._report_refresh_token()
-            session_created = await self.session.create()
+            try:
+                session_created = await session.create()
+            except BaseException:  # includes cancellation
+                # Without a session there is no user_id, so don't treat the
+                # access token as usable on the next call.
+                self.access_token_expiry = None
+                raise
 
             if session_created is False:
                 self.access_token_expiry = None
-                _LOGGER.error("Error creating session")
+                # Not a SessionError: nothing suggests the credentials are bad
+                raise APIError("No session data in response from Pod Point")
 
-            return access_token_updated and session_created
+            self.session = session
+
+            return access_token_updated
         except MfaRequired:
             raise
         except AuthError as exception:
             _LOGGER.error("Error updating access token. %s", exception)
             raise exception
         except SessionError as exception:
-            self.access_token_expiry = None
             _LOGGER.error("Error creating session. %s", exception)
             raise exception
 
@@ -155,7 +163,9 @@ class Auth():
             if response.status != 200:
                 await self.__handle_response_error(response, AuthError)
 
-            json = await response.json()
+            json = await async_read_json(response)
+            if json is None:
+                raise APIError("Empty authentication response from Pod Point")
             if not refresh and json.get("mfaPendingCredential"):
                 self._prepare_mfa(json)
                 raise MfaRequired()

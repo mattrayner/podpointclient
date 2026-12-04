@@ -1,8 +1,7 @@
 """Connectivity State class, represents a 'Connectivity State' from the podpoint apis"""
 
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import Dict, Any, List
-from dataclasses import dataclass, field
 from .helpers.functions import lazy_convert_to_datetime, lazy_iso_format_datetime
 import json
 
@@ -35,7 +34,6 @@ import json
 # 	"connectedComponents": ["evses"]
 # }
 
-@dataclass
 class Evse:
     """Represents a Location within a charge from pod point"""
 
@@ -43,15 +41,15 @@ class Evse:
         self.id: int = data.get('id', None)
         self.architecture: str = data.get('architecture', None)
 
-        connectivity_state_data = data.get('connectivityState', {})
+        connectivity_state_data = data.get('connectivityState') or {}
         self.connectivity_state = self.ConnectivityState(data=connectivity_state_data)
 
-        connectors_data = data.get('connectors', [])
+        connectors_data = data.get('connectors') or []
         self.connectors = []
-        for connector in connectors_data:
+        for connector in (item for item in connectors_data if item is not None):
             self.connectors.append(self.Connector(data=connector))
 
-        energy_offer_status_data = data.get('energyOfferStatus', {})
+        energy_offer_status_data = data.get('energyOfferStatus') or {}
         self.energy_offer_status = self.EnergyOfferStatus(data=energy_offer_status_data)
 
     @property
@@ -64,7 +62,6 @@ class Evse:
             "energyOfferStatus": self.energy_offer_status.dict
         }
 
-    @dataclass
     class ConnectivityState:
         """Represents a Location within a charge from pod point"""
 
@@ -91,7 +88,6 @@ class Evse:
             """JSON representation of a ConnectivityState object"""
             return json.dumps(self.dict, ensure_ascii=False)
 
-    @dataclass
     class Connector:
         """Represents a Location within a charge from pod point"""
 
@@ -116,7 +112,6 @@ class Evse:
         """JSON representation of a ConnectivityState object"""
         return json.dumps(self.dict, ensure_ascii=False)
 
-    @dataclass
     class EnergyOfferStatus:
         """Represents a Location within a charge from pod point"""
 
@@ -147,10 +142,10 @@ class ConnectivityStatus:
 
     def __init__(self, data: Dict[str, Any]):
         self.ppid: int = data.get('ppid', None)
-        self.connected_components: List[str] = data.get('connectedComponents', [])
+        self.connected_components: List[str] = data.get('connectedComponents') or []
 
         self.evses: List[Evse] = []
-        for evse in data.get('evses', []):
+        for evse in (item for item in data.get('evses') or [] if item is not None):
             self.evses.append(Evse(data=evse))
 
     @property

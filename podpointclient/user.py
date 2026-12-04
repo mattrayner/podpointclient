@@ -1,9 +1,7 @@
 """Charge class, represents a 'Charge' from the podpoint apis"""
 
-from datetime import datetime
 from typing import Dict, Any, List
-from dataclasses import dataclass, field
-from .helpers.functions import lazy_convert_to_datetime
+from dataclasses import dataclass
 from .pod import Pod
 import json
 
@@ -77,7 +75,7 @@ class Vehicle:
             "batteryCapacity": self.batteryCapacity,
             "startYear": self.startYear,
             "endYear": self.endYear,
-            "image": self.image.dict,
+            "image": self.image.dict if self.image is not None else None,
             "make": self.make.dict
         }
 
@@ -111,15 +109,15 @@ class User:
         self.role: str           = data.get('role', None)
         self.hasHomeCharge: int  = data.get('hasHomeCharge', 0)
         self.locale: str         = data.get('locale', None)
-        self.preferences: List[self.UserPreferences] = []
+        self.preferences: List[self.UserPreference] = []
 
-        for preference_data in data.get('preferences', []):
+        for preference_data in (item for item in data.get('preferences') or [] if item is not None):
             self.preferences.append(self.UserPreference(unitOfDistance=preference_data.get('unitOfDistance')))
 
         self.account: self.UserAccount = None
-        account_data = data.get('account', {})
+        account_data = data.get('account') or {}
         if account_data:
-            billing_address_data = account_data.get('billing_address', {})
+            billing_address_data = account_data.get('billing_address') or {}
             billing_address = Address(
                 business_name = billing_address_data.get('business_name', None),
                 address1 = billing_address_data.get('address1', None),
@@ -140,17 +138,17 @@ class User:
             )
 
         self.vehicle: Vehicle = None
-        vehicle_data = data.get('vehicle', {})
+        vehicle_data = data.get('vehicle') or {}
         if vehicle_data:
-            image_data = vehicle_data.get('image', {})
+            image_data = vehicle_data.get('image') or {}
             image = Image(
                 half_size = image_data.get("@1x", None),
                 seventy_five_percent = image_data.get("@2x", None),
                 original = image_data.get("@3x", None)
             ) if image_data else None
 
-            make_data = vehicle_data.get('make', {})
-            make_logo_data = make_data.get('logo', {})
+            make_data = vehicle_data.get('make') or {}
+            make_logo_data = make_data.get('logo') or {}
             make_logo = Image(
                 half_size = make_logo_data.get('@1x', None),
                 seventy_five_percent = make_logo_data.get('@2x', None),
@@ -169,13 +167,13 @@ class User:
                     capacity = vehicle_data.get('capacity', 0),
                     batteryCapacity = vehicle_data.get('batteryCapacity', 0.0),
                     startYear = vehicle_data.get('startYear', 0),
-                    endYear = vehicle_data.get('startYear', 0),
+                    endYear = vehicle_data.get('endYear', 0),
                     image = image,
                     make = make
             )
 
         self.unit: Unit = None
-        unit_data = data.get('unit', {})
+        unit_data = data.get('unit') or {}
         if unit_data:
             self.unit = Unit(
                 id = unit_data.get('id', None),
@@ -183,7 +181,7 @@ class User:
                 name = unit_data.get('name', None),
                 status = unit_data.get('status', None),
                 architecture = unit_data.get('architecture', None),
-                pod = Pod(data=unit_data.get('pod', {}))
+                pod = Pod(data=(unit_data.get('pod') or {}))
             )
 
     @property

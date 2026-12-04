@@ -290,3 +290,25 @@ def test_schedule_with_null_status_is_inactive():
 
     assert pod.charge_schedules[0].is_active is False
     assert pod.dict["charge_schedules"][0]["status"] == {"is_active": False}
+
+
+@freeze_time("Jan 2nd, 2022")
+def test_charge_mode_of_an_expired_override_is_smart():
+    override = {"ppid": "PSL-254321", "ends_at": "2022-01-01T01:00:00Z"}
+
+    assert Pod(data={"charge_override": override}).charge_mode == ChargeMode.SMART
+
+
+@pytest.mark.parametrize("key", [
+    "model", "location", "statuses", "unit_connectors", "charge_schedules"])
+def test_pod_accepts_null_collections(key):
+    assert Pod(data={key: None}).to_json()
+
+
+@pytest.mark.parametrize("key", ["statuses", "unit_connectors", "charge_schedules"])
+def test_pod_ignores_null_list_entries(key):
+    assert Pod(data={key: [None]}).dict[key] == []
+
+
+def test_pod_keeps_empty_list_entries():
+    assert len(Pod(data={"statuses": [{}, None]}).statuses) == 1

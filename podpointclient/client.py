@@ -7,7 +7,7 @@ import aiohttp
 
 from .endpoints import API_BASE_URL, CHARGE_SCHEDULES, PODS, UNITS, USERS, CHARGES, FIRMWARE, AUTH, CHARGE_OVERRIDE, CHARGERS, CONNECTIVITY_STATUS, MOBILE_API_BASE_URL
 from .helpers.auth import Auth
-from .helpers.functions import auth_headers
+from .helpers.functions import async_read_json, auth_headers
 from .helpers.api_wrapper import APIWrapper
 from .factories import PodFactory, ScheduleFactory, ChargeFactory, FirmwareFactory, UserFactory, ChargeOverrideFactory, ConnectivityStatusFactory
 from .pod import Pod, Firmware
@@ -44,6 +44,8 @@ class PodPointClient:
         """Pod Point API Client."""
         self.email = username
         self.password = password
+        # Only close a session we created, never one the caller passed in
+        self._owns_session = session is None
         self._session = session if session is not None else aiohttp.ClientSession()
         self._http_debug = http_debug if http_debug is not None else False
         self.auth = Auth(
@@ -56,6 +58,17 @@ class PodPointClient:
         )
         self.api_wrapper = APIWrapper(session=self._session)
         self.include_timestamp = include_timestamp
+
+    async def async_close(self) -> None:
+        """Close the HTTP session, if this client created it"""
+        if self._owns_session:
+            await self._session.close()
+
+    async def __aenter__(self) -> "PodPointClient":
+        return self
+
+    async def __aexit__(self, *args) -> None:
+        await self.async_close()
 
     async def async_credentials_verified(self) -> bool:
         """Perform a minimum call to verify we have working credentials and can get one Pod"""
@@ -72,6 +85,7 @@ class PodPointClient:
         """Get all pods from the API"""
         page = 1
         pods: List[Pod] = []
+        page_size = self._page_size(perpage)
 
         more_pods = True
         while more_pods:
@@ -82,7 +96,7 @@ class PodPointClient:
             )
             # Should be replaced by reading "meta > pagination > page_count" but
             # would require a larger refactor
-            if len(new_pods) < perpage:
+            if page_size is None or len(new_pods) < page_size:
                 more_pods = False
 
             pods.extend(new_pods)
@@ -162,13 +176,14 @@ class PodPointClient:
         """Get all charges from the API"""
         page = 1
         charges: List[Charge] = []
+        page_size = self._page_size(perpage)
 
         more_charges = True
         while more_charges:
             new_charges: List[Charge] = await self.async_get_charges(perpage=perpage, page=page)
             # Should be replaced by reading "meta > pagination > page_count" but
             # would require a larger refactor
-            if len(new_charges) < perpage:
+            if page_size is None or len(new_charges) < page_size:
                 more_charges = False
 
             charges.extend(new_charges)
@@ -336,7 +351,8 @@ class PodPointClient:
         response = await self._async_set_charge_mode(pod, body)
 
         expected_response = (
-            response.ppid == pod.ppid 
+            response is not None
+            and response.ppid == pod.ppid 
             and response.requested_at is not None
             and response.received_at is not None
             and response.ends_at is None)
@@ -393,6 +409,13 @@ class PodPointClient:
 
         return {"data": d_list}
 
+    def _page_size(self, perpage: Union[str, int]) -> Union[int, None]:
+        """The number of results a full page holds, None if there is only one page"""
+        if perpage == "all":
+            return None
+
+        return int(perpage)
+
     def _url_from_path(self, path: str, base: str = API_BASE_URL) -> str:
         """Given a path, return a complete API URL"""
         return f"{base}{path}"
@@ -411,7 +434,7 @@ class PodPointClient:
     async def _handle_json_response(self, response: aiohttp.ClientResponse) -> Dict[str, any]:
         """Given a Coroutine (assuming a response from ApiWrapper), await calling
         json() and if needed, debug log the response"""
-        json = await response.json()
+        json = await async_read_json(response)
 
         if self._http_debug:
             _LOGGER.debug(json)

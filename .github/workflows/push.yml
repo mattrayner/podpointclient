@@ -6,19 +6,30 @@ on:
       - main
       - dev
 
+permissions:
+  contents: read
+
 jobs:
   tests:
-    runs-on: "ubuntu-latest"
-    name: Run tests
+    runs-on: "ubuntu-24.04" # 26.04 has no Python 3.9
+    name: Run tests (Python ${{ matrix.python-version }})
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.9", "3.10", "3.11", "3.12", "3.13", "3.14"]
     steps:
       - name: Check out code from GitHub
-        uses: "actions/checkout@v4"
+        uses: "actions/checkout@v7"
       - name: Setup Python
-        uses: "actions/setup-python@v5"
+        uses: "actions/setup-python@v7"
         with:
-          python-version: "3.13"
+          python-version: ${{ matrix.python-version }}
       - name: Install requirements
         run: python3 -m pip install -r requirements_test.txt -r requirements_release.txt
+      - name: Check for lint errors
+        run: |
+          python3 -m pip install "pylint>=3.3,<5"
+          python3 -m pylint --disable=all --enable=E,unused-import podpointclient
       - name: Run tests
         run: |
           python3 -m pytest \
@@ -33,7 +44,7 @@ jobs:
             -p no:sugar \
             tests
       - name: Archive code coverage results
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
-          name: code-coverage-report
+          name: code-coverage-report-${{ matrix.python-version }}
           path: htmlcov/*

@@ -1,9 +1,12 @@
-name: Push actions
+name: Release
 
 on:
   push:
     tags:
       - '*'
+
+permissions:
+  contents: read
 
 jobs:
   tests:
@@ -11,13 +14,24 @@ jobs:
     name: Test and release
     steps:
       - name: Check out code from GitHub
-        uses: "actions/checkout@v4"
+        uses: "actions/checkout@v7"
       - name: Setup Python
-        uses: "actions/setup-python@v5"
+        uses: "actions/setup-python@v7"
         with:
           python-version: "3.13"
+      - name: Check the tag matches the package version
+        run: |
+          version=$(python3 -c "exec(open('podpointclient/version.py').read()); print(__version__)")
+          if [ "$version" != "$GITHUB_REF_NAME" ]; then
+            echo "Tag $GITHUB_REF_NAME does not match version $version"
+            exit 1
+          fi
       - name: Install requirements
         run: python3 -m pip install -r requirements_test.txt -r requirements_release.txt
+      - name: Check for lint errors
+        run: |
+          python3 -m pip install "pylint>=3.3,<5"
+          python3 -m pylint --disable=all --enable=E,unused-import podpointclient
       - name: Run tests
         run: |
           python3 -m pytest \
@@ -32,7 +46,7 @@ jobs:
             -p no:sugar \
             tests
       - name: Archive code coverage results
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: code-coverage-report
           path: htmlcov/*

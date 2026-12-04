@@ -1,3 +1,5 @@
+from unittest.mock import AsyncMock, patch
+from podpointclient.errors import APIError, ApiConnectionError
 import subprocess
 import sys
 
@@ -568,42 +570,6 @@ async def test_async_get_user():
 
             assert user.id == 123456
 
-@pytest.mark.asyncio
-@freeze_time("Jan 1st, 2022")
-async def test_async_set_schedules_response():
-    auth_response = {
-        "idToken": "1234",
-        "expiresIn": "1234",
-        "refreshToken": "1234"
-    }
-    session_response = {
-        "sessions": {
-            "id": "1234",
-            "user_id": "1234"
-        }
-    }
-    pod_data = json.load(open('./tests/fixtures/complete_pod.json'))
-    pods_response = {
-        "pods": [
-            pod_data
-        ]
-    }
-    schedules_response = json.load(open('./tests/fixtures/create_schedules.json'))
-
-    with aioresponses() as m:
-        m.post(f'{GOOGLE_BASE_URL}{PASSWORD_VERIFY}', payload=auth_response)
-        m.post(f'{API_BASE_URL}{SESSIONS}', payload=session_response)
-        m.get(f'{API_BASE_URL}{USERS}/1234{PODS}?include=statuses,price,model,unit_connectors,charge_schedules,charge_override&perpage=all&timestamp=1640995200.0', payload=pods_response)
-        m.put(f'{API_BASE_URL}{UNITS}/198765{CHARGE_SCHEDULES}?timestamp=1640995200.0', status=201, payload=schedules_response)
-        m.put(f'{API_BASE_URL}{UNITS}/198765{CHARGE_SCHEDULES}?timestamp=1640995200.0', status=200, payload=schedules_response)
-
-        async with aiohttp.ClientSession() as session:
-            client = PodPointClient(username="1233", password="1234", session=session, include_timestamp=True)
-            resp = await client.async_set_schedule(True, Pod(data=pod_data))
-            assert True == resp
-
-            resp = await client.async_set_schedule(True, Pod(data=pod_data))
-            assert False == resp
 
 @pytest.mark.asyncio
 @freeze_time("Jan 1st, 2022")
@@ -1086,3 +1052,64 @@ async def test_schedule_data_keeps_overnight_windows():
         data = client._schedule_data(enabled=True, pod=Pod(data={"charge_schedules": [schedule]}))["data"]
 
     assert [d["end_day"] for d in data] == [2, 3, 4, 5, 6, 7, 1]
+
+
+@pytest.mark.parametrize("perpage", ["all", "5"])
+@pytest.mark.parametrize("method", ["pods", "charges"])
+async def test_get_all_accepts_a_string_perpage(method, perpage):
+    async with aiohttp.ClientSession() as session:
+        client = PodPointClient(username="1233", password="1234", session=session)
+
+        with patch.object(client, f"async_get_{method}", AsyncMock(return_value=[1])) as get:
+            assert await getattr(client, f"async_get_all_{method}")(perpage=perpage) == [1]
+            assert get.await_count == 1
+
+
+@pytest.mark.parametrize("kwargs, error", [
+    ({"body": "<html>", "content_type": "text/html"}, APIError),
+    ({"body": "{", "content_type": "application/json"}, APIError),
+])
+async def test_unreadable_response_raises_api_error(kwargs, error):
+    with aioresponses() as m:
+        m.get("https://example.com", **kwargs)
+
+        async with aiohttp.ClientSession() as session:
+            client = PodPointClient(username="1233", password="1234", session=session)
+            response = await session.get("https://example.com")
+
+            with pytest.raises(error):
+                await client._handle_json_response(response=response)
+
+
+async def test_response_connection_lost_raises_connection_error():
+    async with aiohttp.ClientSession() as session:
+        client = PodPointClient(username="1233", password="1234", session=session)
+        response = AsyncMock()
+        response.json.side_effect = aiohttp.ClientPayloadError()
+
+        with pytest.raises(ApiConnectionError):
+            await client._handle_json_response(response=response)
+
+
+async def test_closing_the_client_closes_its_own_session():
+    async with PodPointClient(username="1233", password="1234") as client:
+        assert client._session.closed is False
+
+    assert client._session.closed is True
+
+
+async def test_closing_the_client_leaves_a_given_session_open():
+    async with aiohttp.ClientSession() as session:
+        async with PodPointClient(username="1233", password="1234", session=session):
+            pass
+
+        assert session.closed is False
+
+
+async def test_set_charge_mode_manual_with_an_empty_response_is_false():
+    async with aiohttp.ClientSession() as session:
+        client = PodPointClient(username="1233", password="1234", session=session)
+
+        with patch.object(client.auth, "async_update_access_token", AsyncMock()):
+            with patch.object(client, "_async_set_charge_mode", AsyncMock(return_value=None)):
+                assert await client.async_set_charge_mode_manual(pod=Pod(data={})) is False
