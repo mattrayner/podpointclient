@@ -15,6 +15,7 @@
 * Fix unrelated location and connectivity objects comparing as equal. These now compare by identity
 * Fix `example.py` on Python 3.14
 * Drop the `StrEnum` dependency. Enum values and string output are unchanged
+* Run the tests against aiohttp 3.14, the version Home Assistant ships, instead of holding them below it
 
 ## v1.7.0
 
