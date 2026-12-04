@@ -1,6 +1,6 @@
 """Wrapper around calls to the pod point API"""
 import asyncio
-from typing import Any, Dict
+from typing import Any, Dict, NoReturn, Optional, Type
 import time
 import logging
 from socket import gaierror
@@ -21,10 +21,10 @@ class APIWrapper:
     def __init__(
         self,
         session: aiohttp.ClientSession,
-        timeout: int = TIMEOUT,
+        timeout: Optional[int] = TIMEOUT,
         http_debug: bool = False
     ) -> None:
-        self._timeout: int = timeout
+        self._timeout: Optional[int] = timeout
         self._http_debug: bool = http_debug
         self._session: aiohttp.ClientSession = session
 
@@ -32,8 +32,8 @@ class APIWrapper:
         self,
         url: str,
         headers: Dict[str, Any],
-        params: Dict[str, Any] = None,
-        exception_class=APIError
+        params: Optional[Dict[str, Any]] = None,
+        exception_class: Type[APIError] = APIError
     ) -> aiohttp.ClientResponse:
         """Make a GET request"""
         return await self.__wrapper(
@@ -49,8 +49,8 @@ class APIWrapper:
         url: str,
         body: Any,
         headers: Dict[str, Any],
-        params: Dict[str, Any] = None,
-        exception_class=APIError
+        params: Optional[Dict[str, Any]] = None,
+        exception_class: Type[APIError] = APIError
     ) -> aiohttp.ClientResponse:
         """Make a PUT request"""
         return await self.__wrapper(
@@ -67,8 +67,8 @@ class APIWrapper:
         url: str,
         body: Any,
         headers: Dict[str, Any],
-        params: Dict[str, Any] = None,
-        exception_class=APIError
+        params: Optional[Dict[str, Any]] = None,
+        exception_class: Type[APIError] = APIError
     ) -> aiohttp.ClientResponse:
         """Make a POST request"""
         return await self.__wrapper(
@@ -84,8 +84,8 @@ class APIWrapper:
         self,
         url: str,
         headers: Dict[str, Any],
-        params: Dict[str, Any] = None,
-        exception_class=APIError
+        params: Optional[Dict[str, Any]] = None,
+        exception_class: Type[APIError] = APIError
     ) -> aiohttp.ClientResponse:
         """Make a GET request"""
         return await self.__wrapper(
@@ -100,10 +100,10 @@ class APIWrapper:
         self,
         method: str,
         url: str,
-        data: Dict[str, Any] = None,
-        headers: Dict[str, Any] = None,
-        params: Dict[str, Any] = None,
-        exception_class=APIError
+        data: Any = None,
+        headers: Optional[Dict[str, Any]] = None,
+        params: Optional[Dict[str, Any]] = None,
+        exception_class: Type[APIError] = APIError
     ) -> aiohttp.ClientResponse:
         """Get information from the API."""
         if data is None:
@@ -122,7 +122,7 @@ class APIWrapper:
             start_time = time.time()
             _LOGGER.debug("%s %s", method.upper(), redact_text(url))
 
-            response = None
+            response: Optional[aiohttp.ClientResponse] = None
 
             if method == "get":
                 response = await self._session.get(
@@ -233,17 +233,21 @@ Received a None response when querying."
             sock_read=session_timeout.sock_read
         )
 
-    async def __handle_response_error(self, response: aiohttp.ClientResponse, exception_class):
+    async def __handle_response_error(
+        self,
+        response: aiohttp.ClientResponse,
+        exception_class: Type[APIError]
+    ) -> NoReturn:
         status = response.status
         content_type = getattr(response, "content_type", None)
-        response = await response.text()
+        body = await response.text()
 
         if self._http_debug:
-            _LOGGER.debug(debug_error_body(response, content_type))
+            _LOGGER.debug(debug_error_body(body, content_type))
 
-        if is_temporary_error(status, response):
-            raise ApiServerError(status, redact_body(response))
+        if is_temporary_error(status, body):
+            raise ApiServerError(status, redact_body(body))
 
-        error = exception_class(status, redact_body(response))
+        error = exception_class(status, redact_body(body))
         error.status = status
         raise error

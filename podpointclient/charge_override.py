@@ -2,16 +2,16 @@
 
 import json
 from datetime import datetime, timedelta
-from typing import Dict, Any
+from typing import Dict, Any, Optional
 from .helpers.functions import lazy_convert_to_datetime, lazy_iso_format_datetime
 
 class ChargeOverride:
     """Representation of a Charge Override from pod point"""
-    def __init__(self, data: Dict[str, Any]):
-        self.ppid: int              = data.get('ppid', None)
-        self.requested_at: datetime = lazy_convert_to_datetime(data.get('requested_at', None))
-        self.received_at: datetime  = lazy_convert_to_datetime(data.get('received_at', None))
-        self.ends_at: datetime      = lazy_convert_to_datetime(data.get('ends_at', None))
+    def __init__(self, data: Dict[str, Any]) -> None:
+        self.ppid: Optional[str]              = data.get('ppid', None)
+        self.requested_at: Optional[datetime] = lazy_convert_to_datetime(data.get('requested_at', None))
+        self.received_at: Optional[datetime]  = lazy_convert_to_datetime(data.get('received_at', None))
+        self.ends_at: Optional[datetime]      = lazy_convert_to_datetime(data.get('ends_at', None))
 
 
     @property
@@ -23,7 +23,7 @@ class ChargeOverride:
             "ends_at": lazy_iso_format_datetime(self.ends_at)
         }
 
-    def to_json(self):
+    def to_json(self) -> str:
         """JSON representation of a ChargeOverride object"""
         return json.dumps(self.dict, ensure_ascii=False)
 
@@ -33,9 +33,9 @@ class ChargeOverride:
         return (self.ends_at is not None and self.ends_at > datetime.now(self.ends_at.tzinfo))
 
     @property
-    def remaining_time(self) -> timedelta:
+    def remaining_time(self) -> Optional[timedelta]:
         """How long is left for the charge override"""
-        if self.active is False:
+        if self.ends_at is None or self.active is False:
             return None
 
         return self.ends_at - datetime.now(self.ends_at.tzinfo)

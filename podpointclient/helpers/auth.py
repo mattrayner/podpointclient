@@ -3,7 +3,7 @@
 import asyncio
 import logging
 from datetime import datetime, timedelta
-from typing import Callable
+from typing import Any, Callable, Dict, NoReturn, Optional, Type, Union
 
 import aiohttp
 
@@ -28,28 +28,28 @@ class Auth():
         email: str,
         password: str,
         session: aiohttp.ClientSession,
-        http_debug: bool = None,
-        refresh_token: str = None,
-        on_refresh_token: Callable[[str], None] = None,
-    ):
+        http_debug: Optional[bool] = None,
+        refresh_token: Optional[str] = None,
+        on_refresh_token: Optional[Callable[[str], None]] = None,
+    ) -> None:
         self.email: str = email
         self.password: str = password
-        self.access_token: str = None
-        self.refresh_token: str = refresh_token
-        self._on_refresh_token = on_refresh_token
-        self._reported_refresh_token: str = refresh_token
+        self.access_token: Optional[str] = None
+        self.refresh_token: Optional[str] = refresh_token
+        self._on_refresh_token: Optional[Callable[[str], None]] = on_refresh_token
+        self._reported_refresh_token: Optional[str] = refresh_token
         self._token_lock = asyncio.Lock()
-        self._mfa_pending_credential = None
-        self._mfa_enrollment_id = None
-        self._mfa_session_info = None
-        self.access_token_expiry: datetime = None
-        self.session: Session = None
+        self._mfa_pending_credential: Optional[str] = None
+        self._mfa_enrollment_id: Optional[str] = None
+        self._mfa_session_info: Optional[str] = None
+        self.access_token_expiry: Optional[datetime] = None
+        self.session: Optional[Session] = None
         self._session: aiohttp.ClientSession = session
         self._api_wrapper: APIWrapper = APIWrapper(session=self._session)
         self._http_debug: bool = http_debug if http_debug is not None else False
 
     @property
-    def user_id(self):
+    def user_id(self) -> Optional[str]:
         """Return the user_id for a given session"""
         if self.session:
             return self.session.user_id
@@ -68,7 +68,11 @@ class Auth():
 
     def access_token_expired(self) -> bool:
         """Is the current access token expired"""
-        return self.access_token_set() and datetime.now() > self.access_token_expiry
+        return (
+            self.access_token_set()
+            and self.access_token_expiry is not None
+            and datetime.now() > self.access_token_expiry
+        )
 
     async def async_update_access_token(self) -> bool:
         """Update access token, if needed."""
@@ -139,6 +143,7 @@ class Auth():
         refresh_token_response = 'refreshToken'
         expires_in_response = 'expiresIn'
 
+        body: Union[str, Dict[str, Any]]
         try:
             wrapper = APIWrapper(session=self._session, http_debug=self._http_debug)
 
@@ -211,7 +216,11 @@ When calculating expiry date, got: {exception}.",
 
     def _report_refresh_token(self) -> None:
         """Tell the caller about a refresh token it has not seen yet"""
-        if self._on_refresh_token is None or self.refresh_token == self._reported_refresh_token:
+        if (
+            self._on_refresh_token is None
+            or self.refresh_token is None
+            or self.refresh_token == self._reported_refresh_token
+        ):
             return
         try:
             self._on_refresh_token(self.refresh_token)
@@ -219,7 +228,7 @@ When calculating expiry date, got: {exception}.",
         except Exception:  # pylint: disable=broad-except
             _LOGGER.exception("on_refresh_token callback failed")
 
-    def _prepare_mfa(self, response: dict) -> None:
+    def _prepare_mfa(self, response: Dict[str, Any]) -> None:
         self._mfa_pending_credential = None
         self._mfa_enrollment_id = None
         self._mfa_session_info = None
@@ -270,7 +279,7 @@ When calculating expiry date, got: {exception}.",
         self.refresh_token = response["refreshToken"]
         return await self.async_update_access_token()
 
-    async def _mfa_request(self, url: str, body: dict) -> dict:
+    async def _mfa_request(self, url: str, body: Dict[str, Any]) -> Dict[str, Any]:
         # MFA request and response bodies contain one-time credentials.
         try:
             async with self._session.post(
@@ -296,7 +305,11 @@ When calculating expiry date, got: {exception}.",
         except (aiohttp.ClientError, asyncio.TimeoutError):
             raise MfaError(0, "Could not contact the verification service") from None
 
-    async def __handle_response_error(self, response, error_class):
+    async def __handle_response_error(
+        self,
+        response: aiohttp.ClientResponse,
+        error_class: Type[APIError]
+    ) -> NoReturn:
         status = response.status
         body = await response.text()
 

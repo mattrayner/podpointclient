@@ -1,21 +1,21 @@
 """Charge class, represents a 'Charge' from the podpoint apis"""
 
-from typing import Dict, Any, List
+from typing import Dict, Any, List, Optional
 from dataclasses import dataclass
 from .pod import Pod
 import json
 
 @dataclass
 class Address:
-    business_name: str
-    address1: str
-    address2: str
-    town: str
-    postcode: str
-    country: str
+    business_name: Optional[str]
+    address1: Optional[str]
+    address2: Optional[str]
+    town: Optional[str]
+    postcode: Optional[str]
+    country: Optional[str]
 
     @property
-    def dict(self):
+    def dict(self) -> Dict[str, Any]:
         return {
             "business_name": self.business_name,
             "address1": self.address1,
@@ -27,12 +27,12 @@ class Address:
 
 @dataclass
 class Image:
-    half_size: str
-    seventy_five_percent: str
-    original: str
+    half_size: Optional[str]
+    seventy_five_percent: Optional[str]
+    original: Optional[str]
 
     @property
-    def dict(self):
+    def dict(self) -> Dict[str, Any]:
         return {
             "@1x": self.half_size,
             "@2x": self.seventy_five_percent,
@@ -41,12 +41,12 @@ class Image:
 
 @dataclass
 class VehicleMake:
-    id: int
-    name: str
+    id: Optional[int]
+    name: Optional[str]
     logo: Image
 
     @property
-    def dict(self):
+    def dict(self) -> Dict[str, Any]:
         return {
             "id": self.id,
             "name": self.name,
@@ -55,18 +55,18 @@ class VehicleMake:
 
 @dataclass
 class Vehicle:
-    id: int
-    uuid: str
-    name: str
-    capacity: int
-    batteryCapacity: float
-    startYear: int
-    endYear: int
-    image: Image
+    id: Optional[int]
+    uuid: Optional[str]
+    name: Optional[str]
+    capacity: Optional[int]
+    batteryCapacity: Optional[float]
+    startYear: Optional[int]
+    endYear: Optional[int]
+    image: Optional[Image]
     make: VehicleMake
 
     @property
-    def dict(self):
+    def dict(self) -> Dict[str, Any]:
         return {
             "id": self.id,
             "uuid": self.uuid,
@@ -81,15 +81,15 @@ class Vehicle:
 
 @dataclass
 class Unit:
-    id: int
-    ppid: str
-    name: str
-    status: str
-    architecture: str
+    id: Optional[int]
+    ppid: Optional[str]
+    name: Optional[str]
+    status: Optional[str]
+    architecture: Optional[str]
     pod: Pod
 
     @property
-    def dict(self):
+    def dict(self) -> Dict[str, Any]:
         return {
             "id": self.id,
             "ppid": self.ppid,
@@ -101,20 +101,20 @@ class Unit:
 
 class User:
     """Representation of a User from pod point"""
-    def __init__(self, data: Dict[str, Any]):
-        self.id: int             = data.get('id', None)
-        self.email: str          = data.get('email', None)
-        self.first_name: str     = data.get('first_name', None)
-        self.last_name: str      = data.get('last_name', None)
-        self.role: str           = data.get('role', None)
-        self.hasHomeCharge: int  = data.get('hasHomeCharge', 0)
-        self.locale: str         = data.get('locale', None)
-        self.preferences: List[self.UserPreference] = []
+    def __init__(self, data: Dict[str, Any]) -> None:
+        self.id: Optional[int]             = data.get('id', None)
+        self.email: Optional[str]          = data.get('email', None)
+        self.first_name: Optional[str]     = data.get('first_name', None)
+        self.last_name: Optional[str]      = data.get('last_name', None)
+        self.role: Optional[str]           = data.get('role', None)
+        self.hasHomeCharge: Optional[int]  = data.get('hasHomeCharge', 0)
+        self.locale: Optional[str]         = data.get('locale', None)
+        self.preferences: List[User.UserPreference] = []
 
         for preference_data in (item for item in data.get('preferences') or [] if item is not None):
             self.preferences.append(self.UserPreference(unitOfDistance=preference_data.get('unitOfDistance')))
 
-        self.account: self.UserAccount = None
+        self.account: Optional[User.UserAccount] = None
         account_data = data.get('account') or {}
         if account_data:
             billing_address_data = account_data.get('billing_address') or {}
@@ -137,7 +137,7 @@ class User:
                 billing_address = billing_address
             )
 
-        self.vehicle: Vehicle = None
+        self.vehicle: Optional[Vehicle] = None
         vehicle_data = data.get('vehicle') or {}
         if vehicle_data:
             image_data = vehicle_data.get('image') or {}
@@ -172,7 +172,7 @@ class User:
                     make = make
             )
 
-        self.unit: Unit = None
+        self.unit: Optional[Unit] = None
         unit_data = data.get('unit') or {}
         if unit_data:
             self.unit = Unit(
@@ -185,14 +185,14 @@ class User:
             )
 
     @property
-    def dict(self):
+    def dict(self) -> Dict[str, Any]:
         preferences_list = []
         for preference in self.preferences:
             preferences_list.append(
                 preference.dict
             )
 
-        dict = {
+        dict: Dict[str, Any] = {
             "id": self.id,
             "email": self.email,
             "first_name": self.first_name,
@@ -214,34 +214,34 @@ class User:
 
         return dict
 
-    def to_json(self):
+    def to_json(self) -> str:
         """JSON representation of a User object"""
         return json.dumps(self.dict, ensure_ascii=False)
 
     @dataclass
     class UserPreference:
-        unitOfDistance: str
+        unitOfDistance: Optional[str]
 
         @property
-        def dict(self):
+        def dict(self) -> Dict[str, Any]:
             return {
                 "unitOfDistance": self.unitOfDistance
             }
 
     @dataclass
     class UserAccount:
-        user_id: int
-        uid: str
-        balance: int
-        currency: str
+        user_id: Optional[int]
+        uid: Optional[str]
+        balance: Optional[int]
+        currency: Optional[str]
 
         billing_address: Address
 
-        phone: str
-        mobile: str
+        phone: Optional[str]
+        mobile: Optional[str]
 
         @property
-        def dict(self):
+        def dict(self) -> Dict[str, Any]:
             return {
                 "user_id": self.user_id,
                 "uid": self.uid,
