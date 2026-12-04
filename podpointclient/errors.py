@@ -28,6 +28,7 @@ class MfaInvalidCode(MfaError):
 class SessionError(APIError):
     """An error relating to session creation with pod point"""
     def __init__(self, status, response):
+        self.status = status
         message = f'Session Error ({status}) - {response}'
         super().__init__(message)
 

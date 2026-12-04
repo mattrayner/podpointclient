@@ -172,9 +172,9 @@ class Pod:
         self.charging_state: str       = None
         self.connectivity_status: ConnectivityStatus = None
 
-        self.firmware: Union(Firmware, None) = None
+        self.firmware: Union[Firmware, None] = None
 
-        model_data = data.get('model', {})
+        model_data = data.get('model') or {}
         self.model = self.Model(
             id                   = model_data.get('id', None),
             name                 = model_data.get('name', None),
@@ -185,14 +185,14 @@ class Pod:
             image_url            = model_data.get('image_url', None)
         )
 
-        location_data = data.get('location', {})
+        location_data = data.get('location') or {}
         self.location = self.Location(
             lat = location_data.get('lat', 0.0),
             lng = location_data.get('lng', 0.0)
         )
 
         self.statuses = []
-        statuses_data = data.get('statuses', [])
+        statuses_data = data.get('statuses') or []
         for status in statuses_data:
             self.statuses.append(
                 self.Status(
@@ -206,9 +206,9 @@ class Pod:
             )
 
         self.unit_connectors = []
-        unit_connectors_data = data.get('unit_connectors', [])
+        unit_connectors_data = data.get('unit_connectors') or []
         for unit_connector in unit_connectors_data:
-            connector_data = unit_connector.get('connector', {})
+            connector_data = unit_connector.get('connector') or {}
 
             socket_obj = None
             socket_data = connector_data.get('socket', None)
@@ -235,7 +235,7 @@ class Pod:
             )
 
         self.charge_schedules = []
-        charge_schedules_data = data.get('charge_schedules', [])
+        charge_schedules_data = data.get('charge_schedules') or []
         for charge_schedule_data in charge_schedules_data:
             status_data = charge_schedule_data.get('status', None)
             # Pod Point can return a null status, treat that as inactive
@@ -333,12 +333,15 @@ class Pod:
         if override.active:
             return ChargeMode.OVERRIDE
 
-        elif override.requested_at is not None and override.received_at is not None and override.ends_at is None:
+        # An override which has run out no longer applies
+        if override.ends_at is not None:
+            return ChargeMode.SMART
+
+        if override.requested_at is not None and override.received_at is not None:
             return ChargeMode.MANUAL
 
-        else:
-            _LOGGER.warning("Unable to caclculate charge mode")
-            return None
+        _LOGGER.warning("Unable to calculate charge mode")
+        return None
 
     @dataclass
     class Model:

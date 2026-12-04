@@ -25,6 +25,15 @@ def lazy_convert_to_datetime(date_string: str) -> datetime:
     # Convert a 'Z' ending string to +00:00 for correct support
     date_string = re.sub(r"Z$", "+00:00", date_string)
 
+    # Python 3.9 and 3.10 only accept offsets with a colon, and fractions of
+    # exactly 3 or 6 digits
+    date_string = re.sub(r"(T[\d:.]+[+-]\d{2})(\d{2})$", r"\1:\2", date_string)
+    date_string = re.sub(
+        r"(T\d{2}:\d{2}:\d{2})\.(\d+)",
+        lambda match: f"{match[1]}.{match[2][:6].ljust(6, '0')}",
+        date_string
+    )
+
     date_time = None
     # Example: 2022-01-25T09:00:00+00:00
     try:

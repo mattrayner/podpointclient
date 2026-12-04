@@ -25,13 +25,13 @@ class Charge:
         self.ends_at: datetime   = lazy_convert_to_datetime(data.get('ends_at', None))
         self.energy_cost: int    = data.get('energy_cost', 0)
 
-        charging_duration_data = data.get('charging_duration', {})
+        charging_duration_data = data.get('charging_duration') or {}
         self.charging_duration = self.ChargingDuration(
             raw       = charging_duration_data.get('raw', None),
-            formatted = charging_duration_data.get('formatted', [])
+            formatted = charging_duration_data.get('formatted') or []
         )
 
-        billing_event_data = data.get('billing_event', {})
+        billing_event_data = data.get('billing_event') or {}
         self.billing_event = self.BillingEvent(
             id                   = billing_event_data.get('id', None),
             amount               = billing_event_data.get('amount', None),
@@ -41,13 +41,13 @@ class Charge:
             presentment_currency = billing_event_data.get('presentment_currency', None)
         )
 
-        location_data = data.get('location', {})
+        location_data = data.get('location') or {}
         self.location = self.Location(data=location_data)
 
-        pod_data = data.get('pod', {})
+        pod_data = data.get('pod') or {}
         self.pod = self.Pod(id=pod_data.get('id', None))
 
-        organisation_data = data.get('organisation', {})
+        organisation_data = data.get('organisation') or {}
         self.organisation = self.Organisation(
             id = organisation_data.get('id', None),
             name = organisation_data.get('name', None)
@@ -96,7 +96,6 @@ class Charge:
         presentment_currency: Any = None
 
 
-    @dataclass
     class Location:
         """Represents a Location within a charge from pod point"""
         def __init__(self, data: Dict[str, Any]):
@@ -104,7 +103,7 @@ class Charge:
             self.home     = data.get('home', None)
             self.timezone = data.get('timezone', None)
 
-            address_data = data.get('address', {})
+            address_data = data.get('address') or {}
             self.address = self.Address(
                 id=address_data.get('id', None),
                 business_name=address_data.get('business_name', "")

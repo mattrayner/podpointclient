@@ -1,5 +1,20 @@
 # Pod Point Client Changelog
 
+## Unreleased
+
+* Add `PodPointClient.async_close` and `async with` support, closing only a session the client created
+* A session response with no session data now raises `APIError` instead of returning `False`
+* Add `SessionError.status`
+* Parse timestamps with `+0100` style offsets or unusual fractions on Python 3.9 and 3.10
+* Fix an error while creating the session leaving the client making requests without a user id until the token expired
+* Non-JSON or unreadable responses now raise `APIError` / `ApiConnectionError`
+* Fix `async_get_all_pods` and `async_get_all_charges` crashing when `perpage` is a string
+* `Pod.charge_mode` reports `SMART`, not `None`, once an override has expired
+* Fix `Vehicle.endYear` returning the start year
+* Fix crashes when the API returns `null` for nested objects or lists, or a vehicle has no image
+* Fix unrelated location and connectivity objects comparing as equal
+* Fix `example.py` on Python 3.14
+
 ## v1.7.0
 
 * Add SMS two-step verification support - @davidcollom

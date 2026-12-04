@@ -90,3 +90,11 @@ def test_charge():
     assert None == completed_charge.organisation.id
     assert None == completed_charge.organisation.name
     assert True == completed_charge.home
+
+def test_charge_accepts_null_values():
+    charge = Charge(data={key: None for key in (
+        "charging_duration", "billing_event", "location", "pod", "organisation")})
+
+    assert charge.home is None
+    assert charge.location is not Charge(data={}).location
+    assert charge.location != Charge(data={}).location

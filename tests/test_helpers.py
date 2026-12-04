@@ -1,3 +1,4 @@
+import pytest
 from re import X
 from datetime import datetime, timezone, timedelta
 import pytest
@@ -36,3 +37,12 @@ def test_lazy_iso_format_datetime():
 
     # When passing a datetime
     assert lazy_iso_format_datetime(date_time=datetime(2022,1,25,9,0,0, tzinfo=timezone.utc)) == "2022-01-25T09:00:00+00:00"
+
+@pytest.mark.parametrize("value, expected", [
+    ("2022-01-25T09:00:00+0100", "2022-01-25T09:00:00+01:00"),
+    ("2022-01-25T09:00:00.5Z", "2022-01-25T09:00:00.500000+00:00"),
+    ("2022-01-25T09:00:00.1234567-0530", "2022-01-25T09:00:00.123456-05:30"),
+    ("2022-01-25", "2022-01-25T00:00:00"),
+])
+def test_lazy_convert_to_datetime_unusual_formats(value, expected):
+    assert lazy_convert_to_datetime(value).isoformat() == expected

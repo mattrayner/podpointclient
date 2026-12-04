@@ -1,3 +1,4 @@
+from podpointclient.errors import APIError, ApiConnectionError
 from datetime import datetime, timedelta
 from timeit import repeat
 from unittest.mock import AsyncMock, MagicMock
@@ -27,6 +28,7 @@ def complete_subject(session) -> Auth:
 
 def expired_subject(session) -> Auth:
     auth = complete_subject(session)
+    auth.refresh_token = "1234"
     auth.access_token_expiry = datetime.now() - timedelta(minutes=10)
 
     return auth
@@ -109,11 +111,12 @@ async def test_auth_with_session_error(aiohttp_client):
         async with aiohttp.ClientSession() as session:
             auth = subject(session)
 
-            result = await auth.async_update_access_token()
-            print(result)
-            print(auth)
+            with pytest.raises(APIError) as exc_info:
+                await auth.async_update_access_token()
 
-            assert result is False
+            assert not isinstance(exc_info.value, (AuthError, SessionError))
+            assert auth.check_access_token() is False
+            assert auth.user_id is None
 
 @pytest.mark.asyncio
 async def test_auth_with_auth_error(aiohttp_client):
@@ -136,14 +139,10 @@ async def test_auth_with_auth_error(aiohttp_client):
             auth = subject(session)
 
             with pytest.raises(AuthError) as e_info:
-                result = await auth.async_update_access_token()
-                print(result)
-                print(auth)
-
-                assert result is False
+                await auth.async_update_access_token()
 
 @pytest.mark.asyncio
-async def test_update_access_token_when_not_set(aiohttp_client):
+async def test_update_access_token_when_expired(aiohttp_client):
     auth_response = {
         "expiresIn": "1234",
         "idToken": "1234",
@@ -524,3 +523,48 @@ async def test_server_error_keeps_the_refresh_token():
                 await auth.async_update_access_token()
 
     assert auth.refresh_token == "good"
+
+async def test_session_connection_error_is_retried_on_the_next_call():
+    auth_response = {"expiresIn": "1234", "idToken": "1234", "refreshToken": "1234"}
+
+    with aioresponses() as m:
+        m.post(f'{GOOGLE_BASE_URL}{PASSWORD_VERIFY}', payload=auth_response)
+        m.post(f'{API_BASE_URL}{SESSIONS}', exception=aiohttp.ClientConnectionError())
+        m.post(f'{GOOGLE_TOKEN_BASE_URL}{TOKEN}', payload={
+            "expires_in": "1234", "id_token": "1234", "refresh_token": "1234"})
+        m.post(f'{API_BASE_URL}{SESSIONS}', payload={"sessions": {"id": "1", "user_id": "2"}})
+
+        async with aiohttp.ClientSession() as session:
+            auth = subject(session)
+
+            with pytest.raises(ApiConnectionError):
+                await auth.async_update_access_token()
+            assert auth.check_access_token() is False
+
+            assert await auth.async_update_access_token() is True
+            assert auth.user_id == "2"
+
+
+@pytest.mark.parametrize("url", [f'{GOOGLE_BASE_URL}{PASSWORD_VERIFY}', f'{API_BASE_URL}{SESSIONS}'])
+async def test_non_json_responses_raise_library_errors(url):
+    with aioresponses() as m:
+        m.post(url, body="<html>", content_type="text/html")
+        m.post(f'{GOOGLE_BASE_URL}{PASSWORD_VERIFY}', payload={
+            "expiresIn": "1234", "idToken": "1234", "refreshToken": "1234"})
+
+        async with aiohttp.ClientSession() as session:
+            with pytest.raises(APIError):
+                await subject(session).async_update_access_token()
+
+async def test_expired_token_without_a_refresh_token_uses_the_password():
+    with aioresponses() as m:
+        m.post(f'{GOOGLE_BASE_URL}{PASSWORD_VERIFY}', payload={
+            "expiresIn": "1234", "idToken": "5678", "refreshToken": "1234"})
+        m.post(f'{API_BASE_URL}{SESSIONS}', payload={"sessions": {"id": "1", "user_id": "2"}})
+
+        async with aiohttp.ClientSession() as session:
+            auth = expired_subject(session)
+            auth.refresh_token = None
+
+            assert await auth.async_update_access_token() is True
+            assert auth.access_token == "5678"

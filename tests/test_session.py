@@ -64,3 +64,6 @@ async def test_session_json_error():
 
             assert "Session Error (200) - Error processing session response. Unable to find key: 'id' within json." in str(exc_info.value)
 
+
+async def test_session_error_keeps_the_status():
+    assert SessionError(503, "unavailable").status == 503

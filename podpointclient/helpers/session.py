@@ -40,12 +40,18 @@ class Session:
                 exception_class=SessionError
             )
 
-            json = await response.json()
+            try:
+                json = await response.json()
+            except (aiohttp.ContentTypeError, ValueError) as exception:
+                raise SessionError(
+                    response.status,
+                    "Error processing session response. Response was not JSON."
+                ) from exception
 
             if self._http_debug:
                 _LOGGER.debug(json)
 
-            if json.get('sessions', None):
+            if json and json.get('sessions', None):
                 self.user_id = json['sessions']['user_id']
                 self.session_id = json['sessions']['id']
                 return_value = True
