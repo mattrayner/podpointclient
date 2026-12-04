@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+* Ship a `py.typed` marker and fix the type annotations, which are now checked with mypy in strict mode. Values read from the API are typed `Optional`, as Pod Point can return `null` or leave them out, so type checkers will ask you to handle `None`. Methods that can return nothing, such as `async_get_pod`, `async_get_user` and `async_get_charge_override`, are typed to say so. `ChargeOverride.ppid` and `ConnectivityStatus.ppid` are typed as strings, and `Pod.Status` names as plain strings, matching what the API returns
+* `Auth.user_id` and `Session.user_id` are now always strings, typed `Optional[str]`. Pod Point sends an int, which is now converted with `str()` when the session is created. This was a judgement call: the id is only used in URLs, so requests are unchanged
+* `on_refresh_token` is no longer called with `None` if a token response has no refresh token
 * Redact personal data and secrets from logs and error messages. Non-JSON error bodies are no longer included
 * Rate limiting (429), server errors (5xx) and sign-ins throttled by Google (such as `TOO_MANY_ATTEMPTS_TRY_LATER`) now raise the new `ApiServerError` instead of `AuthError`, `SessionError` or `MfaError`, so they are not mistaken for rejected credentials. It subclasses `ApiConnectionError`. `async_start_mfa` still raises `MfaError` for these, with the status
 * A 429 or 5xx from any other call, such as getting pods or charges, now raises `ApiServerError`, a connection error, instead of a plain `APIError`

@@ -528,6 +528,19 @@ async def test_rejected_refresh_token_falls_back_to_password():
     callback.assert_called_once_with("new")
 
 
+async def test_missing_refresh_token_is_not_reported():
+    callback = MagicMock()
+    with aioresponses() as mock:
+        mock.post(f"{GOOGLE_TOKEN_BASE_URL}{TOKEN}", payload=_token(None))
+        mock.post(f"{API_BASE_URL}{SESSIONS}", payload=SESSION_OK)
+        async with aiohttp.ClientSession() as session:
+            auth = Auth(EMAIL, PASSWORD, session, refresh_token="saved",
+                        on_refresh_token=callback)
+            assert await auth.async_update_access_token() is True
+
+    callback.assert_not_called()
+
+
 async def test_server_error_keeps_the_refresh_token():
     with aioresponses() as mock:
         mock.post(f"{GOOGLE_TOKEN_BASE_URL}{TOKEN}", status=503, body="unavailable")

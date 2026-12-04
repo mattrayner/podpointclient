@@ -1,31 +1,32 @@
 """Representation of a Schedule from pod point"""
 from dataclasses import dataclass
+from typing import Any, Dict, Optional
 import json
 
 @dataclass
 class ScheduleStatus:
     """Representation of a Status within a Schedule from pod point"""
-    is_active: bool = False
+    is_active: Optional[bool] = False
 
 @dataclass
 class Schedule:
     """Representation of a Schedule from pod point"""
-    start_day: int
-    start_time: str
-    end_day: int
-    end_time: str
+    start_day: Optional[int]
+    start_time: Optional[str]
+    end_day: Optional[int]
+    end_time: Optional[str]
     status: ScheduleStatus
-    uid: str = None # Optional uid value - new schedules dont require uid and is easier to ommit
+    uid: Optional[str] = None # Optional uid value - new schedules dont require uid and is easier to ommit
 
     @property
-    def is_active(self):
+    def is_active(self) -> Optional[bool]:
         """Is this schedule active?"""
         return self.status.is_active
 
     @property
-    def dict(self):
+    def dict(self) -> Dict[str, Any]:
         """Dictionary representation of a Schedule"""
-        dictionary = {
+        dictionary: Dict[str, Any] = {
             "start_day": self.start_day,
             "start_time": self.start_time,
             "end_day": self.end_day,
@@ -43,6 +44,6 @@ class Schedule:
 
         return dictionary
 
-    def to_json(self):
+    def to_json(self) -> str:
         """JSON representation of a Schedule"""
         return json.dumps(self.dict, ensure_ascii=False)

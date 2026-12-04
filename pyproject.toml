@@ -4,3 +4,11 @@ requires = [
     "wheel"
 ]
 build-backend = "setuptools.build_meta"
+
+[tool.mypy]
+packages = ["podpointclient"]
+strict = true
+warn_unreachable = true
+local_partial_types = true
+strict_bytes = true
+enable_error_code = ["ignore-without-code", "redundant-self", "truthy-iterable"]

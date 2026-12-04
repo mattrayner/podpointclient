@@ -1,5 +1,5 @@
 """A set of helper functions used internally"""
-from typing import Any, Dict
+from typing import Any, Dict, Optional, cast
 import asyncio
 import logging
 from datetime import datetime
@@ -22,14 +22,14 @@ TEMPORARY_ERROR_REASONS = ("rateLimitExceeded", "userRateLimitExceeded")
 
 _LOGGER: logging.Logger = logging.getLogger(__package__)
 
-def auth_headers(access_token: str) -> Dict[str, str]:
+def auth_headers(access_token: Optional[str]) -> Dict[str, str]:
     """Given an access token, return the headers we should send to pod point."""
     auth_header = {"Authorization": f"Bearer {access_token}"}
     combined_headers = HEADERS.copy()
     combined_headers.update(auth_header)
     return combined_headers
 
-async def async_read_json(response: aiohttp.ClientResponse) -> Any:
+async def async_read_json(response: aiohttp.ClientResponse) -> Optional[Dict[str, Any]]:
     """Read a JSON object (or null) from a response, raising library errors.
 
     These are never AuthError or SessionError, as an unreadable reply (such as a
@@ -58,7 +58,7 @@ async def async_read_json(response: aiohttp.ClientResponse) -> Any:
             status=response.status
         )
 
-    return json
+    return cast(Optional[Dict[str, Any]], json)
 
 def is_temporary_error(status: int, body: Any) -> bool:
     """Is an error response temporary (rate limiting or a server error), rather
@@ -82,9 +82,9 @@ def is_temporary_error(status: int, body: Any) -> bool:
         return True
     if any(reason in TEMPORARY_ERROR_REASONS for reason in reasons):
         return True
-    return error_status == "RESOURCE_EXHAUSTED"
+    return bool(error_status == "RESOURCE_EXHAUSTED")
 
-def lazy_convert_to_datetime(date_string: str) -> datetime:
+def lazy_convert_to_datetime(date_string: Optional[str]) -> Optional[datetime]:
     """Convert a string datetime representation to a time-zoned datetime object."""
     if date_string is None or not isinstance(date_string, str):
         return None
@@ -101,7 +101,7 @@ def lazy_convert_to_datetime(date_string: str) -> datetime:
         date_string
     )
 
-    date_time = None
+    date_time: Optional[datetime] = None
     # Example: 2022-01-25T09:00:00+00:00
     try:
         date_time = datetime.fromisoformat(date_string)
@@ -114,7 +114,7 @@ def lazy_convert_to_datetime(date_string: str) -> datetime:
 
     return date_time
 
-def lazy_iso_format_datetime(date_time: datetime) -> str:
+def lazy_iso_format_datetime(date_time: Optional[datetime]) -> Optional[str]:
     """Format a datetime object into an iso_format, if a datetime is passed."""
     if not isinstance(date_time, datetime):
         return None

@@ -1,5 +1,7 @@
 """Session module handled session lifecycle"""
 import logging
+from typing import Optional
+
 import aiohttp
 from .functions import async_read_json, auth_headers
 
@@ -16,21 +18,21 @@ class Session:
         self,
         email: str,
         password: str,
-        access_token: str,
+        access_token: Optional[str],
         session: aiohttp.ClientSession,
-        http_debug: bool = None
+        http_debug: Optional[bool] = None
     ) -> None:
         self.email: str = email
         self.password: str = password
-        self.access_token: str = access_token
-        self.session_id: str = None
-        self.user_id: str = None
+        self.access_token: Optional[str] = access_token
+        self.session_id: Optional[str] = None
+        self.user_id: Optional[str] = None
         # HTTP status of the last session response
-        self.response_status: int = None
+        self.response_status: Optional[int] = None
         self._session: aiohttp.ClientSession = session
         self._http_debug: bool = http_debug if http_debug is not None else False
 
-    async def create(self):
+    async def create(self) -> bool:
         """Create a session using credentials passed in initialisation"""
         return_value = False
 
@@ -50,7 +52,9 @@ class Session:
                 _LOGGER.debug(redact(json))
 
             if json and json.get('sessions', None):
-                self.user_id = json['sessions']['user_id']
+                user_id = json['sessions']['user_id']
+                # Pod Point sends an int, but it is only used in URLs
+                self.user_id = str(user_id) if user_id is not None else None
                 self.session_id = json['sessions']['id']
                 return_value = True
         except TypeError as exception:

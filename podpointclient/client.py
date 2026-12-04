@@ -1,7 +1,7 @@
 """PodPoint Basic API Client."""
 import asyncio
 import logging
-from typing import Callable, Dict, Any, List, Union
+from typing import Callable, Dict, Any, List, Optional, Union
 from datetime import datetime, timedelta
 
 import aiohttp
@@ -14,7 +14,8 @@ from .helpers.redact import redact, redact_body, redact_text
 from .factories import PodFactory, ScheduleFactory, ChargeFactory, FirmwareFactory, UserFactory, ChargeOverrideFactory, ConnectivityStatusFactory
 from .pod import Pod, Firmware
 from .charge import Charge
-from .charge_mode import ChargeMode
+# No longer used here, but re-exported so existing imports from this module still work
+from .charge_mode import ChargeMode as ChargeMode  # pylint: disable=unused-import
 from .charge_override import ChargeOverride
 from .connectivity_status import ConnectivityStatus
 from .schedule import Schedule
@@ -37,11 +38,11 @@ class PodPointClient:
         self,
         username: str,
         password: str,
-        session: aiohttp.ClientSession = None,
+        session: Optional[aiohttp.ClientSession] = None,
         include_timestamp: bool = False,
-        http_debug: bool = None,
-        refresh_token: str = None,
-        on_refresh_token: Callable[[str], None] = None,
+        http_debug: Optional[bool] = None,
+        refresh_token: Optional[str] = None,
+        on_refresh_token: Optional[Callable[[str], None]] = None,
     ) -> None:
         """Pod Point API Client."""
         self.email = username
@@ -69,7 +70,7 @@ class PodPointClient:
     async def __aenter__(self) -> "PodPointClient":
         return self
 
-    async def __aexit__(self, *args) -> None:
+    async def __aexit__(self, *args: object) -> None:
         await self.async_close()
 
     async def async_credentials_verified(self) -> bool:
@@ -118,7 +119,7 @@ class PodPointClient:
         if includes is None:
             includes = DEFAULT_POD_INCLUDES
 
-        params = {"perpage": perpage, "page": page}
+        params: Dict[str, Any] = {"perpage": perpage, "page": page}
         if len(includes) > 0:
             params["include"] = ",".join(includes)
 
@@ -134,7 +135,7 @@ class PodPointClient:
 
         return pods
 
-    async def async_get_pod(self, pod_id: int) -> Pod:
+    async def async_get_pod(self, pod_id: int) -> Optional[Pod]:
         """Get specific pod from the API"""
         pods = await self.async_get_all_pods()
         return next((pod for pod in pods if pod.id == pod_id), None)
@@ -235,14 +236,14 @@ class PodPointClient:
 
         return firmwares
 
-    async def async_get_user(self, includes: Union[List[str], None] = None) -> User:
+    async def async_get_user(self, includes: Union[List[str], None] = None) -> Optional[User]:
         """Get user from the API"""
         await self.auth.async_update_access_token()
 
         if includes is None:
             includes = DEFAULT_USER_INCLUDES
 
-        params = {}
+        params: Dict[str, Any] = {}
         if len(includes) > 0:
             params["include"] = ",".join(includes)
 
@@ -288,7 +289,7 @@ class PodPointClient:
 
         return response.status == 204
 
-    async def async_get_connectivity_status(self, pod:Pod) -> ConnectivityStatus:
+    async def async_get_connectivity_status(self, pod:Pod) -> Optional[ConnectivityStatus]:
         await self.auth.async_update_access_token()
 
         response = await self.api_wrapper.get(
@@ -304,7 +305,7 @@ class PodPointClient:
 
         return ConnectivityStatusFactory().build_connectivity_status(connectivity_status_response=json)
 
-    async def async_set_charge_override(self, pod:Pod, hours:int=0, minutes:int=0, seconds:int=0) -> ChargeOverride:
+    async def async_set_charge_override(self, pod:Pod, hours:int=0, minutes:int=0, seconds:int=0) -> Optional[ChargeOverride]:
         await self.auth.async_update_access_token()
 
         valid_hours = (hours is not None and type(hours) is int and hours >= 0)
@@ -345,7 +346,7 @@ class PodPointClient:
 
         return ChargeOverrideFactory().build_charge_override(charge_override_response=json)
 
-    async def async_set_charge_mode_manual(self, pod) -> bool:
+    async def async_set_charge_mode_manual(self, pod: Pod) -> bool:
         """Set user's pod into 'manual' charge mode"""
         await self.auth.async_update_access_token()
 
@@ -364,7 +365,7 @@ class PodPointClient:
 
         return expected_response
 
-    async def async_set_charge_mode_smart(self, pod) -> bool:
+    async def async_set_charge_mode_smart(self, pod: Pod) -> bool:
         """Set the user's pod into 'smart' charge mode"""
         await self.auth.async_update_access_token()
 
@@ -379,7 +380,11 @@ class PodPointClient:
         return response.status == 204
 
  
-    async def _async_set_charge_mode(self, pod, body) -> ChargeMode:
+    async def _async_set_charge_mode(
+        self,
+        pod: Pod,
+        body: Dict[str, Any]
+    ) -> Optional[ChargeOverride]:
         """Given a body object, set the charge mode for a user's pod"""
         response = await self.api_wrapper.put(
             url=self._url_from_path(
@@ -394,9 +399,9 @@ class PodPointClient:
         return ChargeOverrideFactory().build_charge_override(charge_override_response=json)
 
 
-    def _schedule_data(self, enabled: bool, pod: Pod = None) -> Dict[str, Any]:
+    def _schedule_data(self, enabled: bool, pod: Optional[Pod] = None) -> Dict[str, Any]:
         """Generate a new schedule body with all the enable attributes set to the `enabled` value"""
-        times = {}
+        times: Dict[str, str] = {}
         day_offset = 0
         if pod and pod.charge_schedules:
             current = pod.charge_schedules[0]
@@ -407,8 +412,9 @@ class PodPointClient:
                     day_offset = (current.end_day - current.start_day) % 7
         schedules: List[Schedule] = ScheduleFactory(
         ).build_schedules(enabled=enabled, **times)
-        for schedule in schedules:
-            schedule.end_day = (schedule.start_day - 1 + day_offset) % 7 + 1
+        for day, schedule in enumerate(schedules, start=1):
+            # The factory numbers the schedules from 1, as start_day
+            schedule.end_day = (day - 1 + day_offset) % 7 + 1
 
         d_list = list(map(lambda schedule: schedule.dict, schedules))
 
@@ -425,7 +431,10 @@ class PodPointClient:
         """Given a path, return a complete API URL"""
         return f"{base}{path}"
 
-    def _generate_complete_params(self, params: Union[None, Dict[str, Any]]) -> Dict[str, any]:
+    def _generate_complete_params(
+        self,
+        params: Union[None, Dict[str, Any]]
+    ) -> Optional[Dict[str, Any]]:
         """Given a params object, add optional params if required"""
         if not self.include_timestamp:
             return params
@@ -436,7 +445,10 @@ class PodPointClient:
         params["timestamp"] = datetime.now().astimezone().timestamp()
         return params
 
-    async def _handle_json_response(self, response: aiohttp.ClientResponse) -> Dict[str, any]:
+    async def _handle_json_response(
+        self,
+        response: aiohttp.ClientResponse
+    ) -> Optional[Dict[str, Any]]:
         """Given a Coroutine (assuming a response from ApiWrapper), await calling
         json() and if needed, debug log the response"""
         json = await async_read_json(response)

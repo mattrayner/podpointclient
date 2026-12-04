@@ -7,8 +7,11 @@ class StringEnum(str, Enum):
 
     Stands in for enum.StrEnum, which needs Python 3.11."""
 
-    def __str__(self):
+    def __str__(self) -> str:
         return str(self.value)
 
-    def _generate_next_value_(name, *_):  # pylint: disable=no-self-argument
+    # Not a staticmethod, which Python 3.9 enums cannot call
+    def _generate_next_value_(  # type: ignore[override]  # pylint: disable=no-self-argument
+        name: str, *_: object
+    ) -> str:
         return name

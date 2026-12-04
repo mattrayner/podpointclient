@@ -1,7 +1,7 @@
 """Remove personal data and secrets from anything which is logged or raised"""
 import json
 import re
-from typing import Any
+from typing import Any, Dict, List, Optional
 
 REDACTED = "**REDACTED**"
 
@@ -59,9 +59,9 @@ TEXT_PATTERNS = [
 # as 'id_' or '%3D'. Taking each run whole keeps this linear
 DOTTED_RUN = re.compile(r"[\w.-]+")
 
-def _redact_jwts(match: "re.Match") -> str:
+def _redact_jwts(match: "re.Match[str]") -> str:
     parts = match[0].split(".")
-    result = []
+    result: List[str] = []
     index = 0
     while index < len(parts):
         start = parts[index].find("eyJ")
@@ -73,7 +73,7 @@ def _redact_jwts(match: "re.Match") -> str:
             index += 1
     return ".".join(result)
 
-def redact(data: Any, parent: str = None) -> Any:
+def redact(data: Any, parent: Optional[str] = None) -> Any:
     """Return a redacted copy of decoded JSON, leaving the original untouched.
 
     This never raises, as it is used while logging."""
@@ -82,9 +82,9 @@ def redact(data: Any, parent: str = None) -> Any:
     except Exception:  # pylint: disable=broad-except
         return REDACTED
 
-def _redact(data: Any, parent: str) -> Any:
+def _redact(data: Any, parent: Optional[str]) -> Any:
     if isinstance(data, dict):
-        result = {}
+        result: Dict[Any, Any] = {}
         for key, value in data.items():
             normalised = re.sub(r"[^a-z0-9]", "", str(key).lower())
             sensitive = (
@@ -139,7 +139,7 @@ def redact_body(body: str) -> str:
 
     return f"<non-JSON body omitted, {len(body)} characters>"
 
-def debug_error_body(body: str, content_type: str = None) -> str:
+def debug_error_body(body: str, content_type: Optional[str] = None) -> str:
     """An error body for debug logs, including the start of a non-JSON one"""
     redacted = redact_body(body)
     if not redacted.startswith("<non-JSON"):

@@ -23,6 +23,7 @@ setup(
         "Operating System :: OS Independent",
     ],
     packages=find_packages(exclude=['tests']),
+    package_data={"podpointclient": ["py.typed"]},
     install_requires=["aiohttp>=3.8"],
     python_requires=">=3.9",
     keywords='Pod Point PodPoint',
