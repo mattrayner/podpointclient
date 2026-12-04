@@ -25,6 +25,8 @@ class Session:
         self.access_token: str = access_token
         self.session_id: str = None
         self.user_id: str = None
+        # HTTP status of the last session response
+        self.response_status: int = None
         self._session: aiohttp.ClientSession = session
         self._http_debug: bool = http_debug if http_debug is not None else False
 
@@ -40,6 +42,7 @@ class Session:
                 headers=auth_headers(self.access_token),
                 exception_class=SessionError
             )
+            self.response_status = response.status
 
             json = await async_read_json(response)
 
@@ -51,11 +54,15 @@ class Session:
                 self.session_id = json['sessions']['id']
                 return_value = True
         except TypeError as exception:
-            raise APIError("Unexpected session data from Pod Point") from exception
+            raise APIError(
+                "Unexpected session data from Pod Point", status=self.response_status
+            ) from exception
         except KeyError as exception:
-            raise SessionError(
-                response.status,
-                f"Error processing session response. Unable to find key: {exception} within json."
+            # The session was accepted, so this is not a SessionError
+            raise APIError(
+                f"Error processing session response ({self.response_status}). "
+                f"Unable to find key: {exception} within json.",
+                status=self.response_status
             ) from exception
 
         return return_value

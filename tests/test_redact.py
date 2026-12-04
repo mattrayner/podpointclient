@@ -10,7 +10,7 @@ from aioresponses import aioresponses
 
 from podpointclient.client import PodPointClient
 from podpointclient.endpoints import API_BASE_URL, SESSIONS
-from podpointclient.errors import APIError, SessionError
+from podpointclient.errors import APIError, ApiServerError, SessionError
 from podpointclient.helpers.api_wrapper import APIWrapper
 from podpointclient.helpers.functions import async_read_json
 from podpointclient.helpers.redact import (
@@ -131,6 +131,8 @@ async def test_schedule_warning_is_redacted(caplog):
     "http://" * 30_000,
     "Bearer+" * 30_000,
     "key=" * 50_000,
+    "_eyJ" * 50_000,
+    "eyJ." * 50_000,
 ])
 def test_redaction_of_large_text_is_quick(text):
     start = time.perf_counter()
@@ -247,3 +249,24 @@ def test_top_level_names_in_error_body_are_redacted():
     body = json.dumps({"name": SECRET, "description": SECRET})
 
     assert SECRET not in redact_body(body)
+
+
+@pytest.mark.parametrize("prefix", ["", "id_", "token%3D", "a.b.", "."])
+def test_redact_prefixed_jwt(prefix):
+    result = redact_text(f"{prefix}eyJhbGci.eyJzdWIi.c2lnbmF0dXJl end")
+
+    assert result == f"{prefix}{REDACTED} end"
+
+
+@pytest.mark.parametrize("status", [400, 503])
+async def test_error_status_and_classification_survive_redaction(status):
+    url = "https://example.com/test"
+    payload = {"error": {"message": "QUOTA_EXCEEDED"}, "email": SECRET}
+    with aioresponses() as m:
+        m.get(url, status=status, payload=payload)
+        async with aiohttp.ClientSession() as http:
+            with pytest.raises(ApiServerError) as exc_info:
+                await APIWrapper(http).get(url, headers={})
+
+    assert exc_info.value.status == status
+    assert SECRET not in str(exc_info.value)

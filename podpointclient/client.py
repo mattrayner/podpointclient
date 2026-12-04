@@ -1,4 +1,5 @@
 """PodPoint Basic API Client."""
+import asyncio
 import logging
 from typing import Callable, Dict, Any, List, Union
 from datetime import datetime, timedelta
@@ -9,7 +10,7 @@ from .endpoints import API_BASE_URL, CHARGE_SCHEDULES, PODS, UNITS, USERS, CHARG
 from .helpers.auth import Auth
 from .helpers.functions import async_read_json, auth_headers
 from .helpers.api_wrapper import APIWrapper
-from .helpers.redact import redact, redact_body
+from .helpers.redact import redact, redact_body, redact_text
 from .factories import PodFactory, ScheduleFactory, ChargeFactory, FirmwareFactory, UserFactory, ChargeOverrideFactory, ConnectivityStatusFactory
 from .pod import Pod, Firmware
 from .charge import Charge
@@ -162,11 +163,14 @@ class PodPointClient:
         if response.status == 201:
             return True
 
-        text = await response.text()
+        try:
+            text = redact_body(await response.text())
+        except (aiohttp.ClientError, asyncio.TimeoutError) as exception:
+            text = f"(unreadable body: {redact_text(repr(exception))})"
         _LOGGER.warning(
             "Expected to recieve 201 status code when creating schedules. Got (%s) - %s",
             response.status,
-            redact_body(text)
+            text
         )
         return False
 

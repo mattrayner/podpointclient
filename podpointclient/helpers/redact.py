@@ -52,10 +52,26 @@ TEXT_PATTERNS = [
         REDACTED
     ),
     (re.compile(r"Bearer(?:\s|%20|\+)+[\w.~+/=%-]+"), f"Bearer {REDACTED}"),
-    # JSON web tokens
-    (re.compile(r"(?<![\w-])eyJ[\w-]+\.[\w-]+\.[\w-]*"), REDACTED),
     (re.compile(r"PSL-\d+"), REDACTED),
 ]
+
+# Runs which may hold JSON web tokens, which can follow other characters, such
+# as 'id_' or '%3D'. Taking each run whole keeps this linear
+DOTTED_RUN = re.compile(r"[\w.-]+")
+
+def _redact_jwts(match: "re.Match") -> str:
+    parts = match[0].split(".")
+    result = []
+    index = 0
+    while index < len(parts):
+        start = parts[index].find("eyJ")
+        if start >= 0 and index + 2 < len(parts) and parts[index + 1]:
+            result.append(parts[index][:start] + REDACTED)
+            index += 3
+        else:
+            result.append(parts[index])
+            index += 1
+    return ".".join(result)
 
 def redact(data: Any, parent: str = None) -> Any:
     """Return a redacted copy of decoded JSON, leaving the original untouched.
@@ -104,7 +120,7 @@ def redact_text(text: Any) -> str:
         text = str(text)
         for pattern, replacement in TEXT_PATTERNS:
             text = pattern.sub(replacement, text)
-        return text
+        return DOTTED_RUN.sub(_redact_jwts, text)
     except Exception:  # pylint: disable=broad-except
         return REDACTED
 
