@@ -1,8 +1,11 @@
+import asyncio
+from contextlib import asynccontextmanager
 from unittest.mock import AsyncMock
 from urllib import response
 import aiohttp
 from podpointclient.errors import APIError, ApiConnectionError, ApiServerError, AuthError, SessionError
 from podpointclient.helpers.api_wrapper import APIWrapper
+from podpointclient.helpers.functions import async_read_json
 import pytest
 from aioresponses import aioresponses
 
@@ -140,3 +143,81 @@ async def test_errors_are_logged_and_reraised(caplog, error, log_message):
 
   assert exc_info.value is error
   assert log_message in caplog.text
+
+@asynccontextmanager
+async def stalling_server(status_line, close=False):
+  """Send at most the headers and part of the body, then stall or hang up."""
+  release = asyncio.Event()
+
+  async def handle(reader, writer):
+    await reader.readuntil(b"\r\n\r\n")
+    if status_line:
+      writer.write(f"HTTP/1.1 {status_line}\r\nContent-Type: application/json\r\nContent-Length: 10\r\n\r\n{{".encode())
+      await writer.drain()
+    if not close:
+      await release.wait()
+    writer.close()
+
+  server = await asyncio.start_server(handle, "127.0.0.1", 0)
+  try:
+    yield f"http://127.0.0.1:{server.sockets[0].getsockname()[1]}/"
+  finally:
+    release.set()
+    server.close()
+    await server.wait_closed()
+
+def header_tracer():
+  """Record the status of each response whose headers arrived."""
+  statuses = []
+
+  async def on_request_end(session, context, params):
+    statuses.append(params.response.status)
+
+  trace = aiohttp.TraceConfig()
+  trace.on_request_end.append(on_request_end)
+  return trace, statuses
+
+@pytest.mark.parametrize("status_line, expected", [
+  (None, []), ("200 OK", [200]), ("401 Unauthorized", [401]),
+])
+async def test_stalled_server_is_a_connection_error(status_line, expected):
+  trace, statuses = header_tracer()
+
+  async with stalling_server(status_line) as url:
+    async with aiohttp.ClientSession(trace_configs=[trace]) as session:
+      with pytest.raises(ApiConnectionError, match="Timeout error"):
+        await APIWrapper(session, timeout=0.5).get(url, headers={})
+
+  assert statuses == expected
+
+@pytest.mark.parametrize("method", ["put", "post", "delete"])
+@pytest.mark.parametrize("status", [200, 201])
+@pytest.mark.parametrize("close", [False, True])
+async def test_successful_write_with_a_bad_body_is_not_an_error(method, status, close):
+  async with stalling_server(f"{status} OK", close=close) as url:
+    async with aiohttp.ClientSession() as session:
+      kwargs = {} if method == "delete" else {"body": {}}
+      response = await getattr(APIWrapper(session, timeout=0.5), method)(url, headers={}, **kwargs)
+
+      assert response.status == status
+      with pytest.raises(ApiConnectionError):
+        await async_read_json(response)
+
+@pytest.mark.parametrize("session_timeout", [
+  aiohttp.ClientTimeout(total=0.2),
+  aiohttp.ClientTimeout(sock_read=0.2),
+])
+async def test_tighter_session_timeouts_are_kept(session_timeout):
+  async with stalling_server(None) as url:
+    async with aiohttp.ClientSession(timeout=session_timeout) as session:
+      with pytest.raises(ApiConnectionError, match="Timeout error"):
+        await asyncio.wait_for(APIWrapper(session, timeout=30).get(url, headers={}), 5)
+
+@pytest.mark.parametrize("timeout", [0, -1])
+async def test_zero_timeout_fails_without_a_request(timeout):
+  session = AsyncMock()
+
+  with pytest.raises(ApiConnectionError, match="Timeout error"):
+    await APIWrapper(session, timeout=timeout).get("https://google.com/api/v1/test", headers={})
+
+  session.get.assert_not_called()
