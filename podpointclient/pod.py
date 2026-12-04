@@ -5,7 +5,7 @@ from typing import Dict, Any, List, Union
 import json
 import logging
 
-from .helpers.enums import StrEnum
+from .helpers.enums import StringEnum
 from .helpers.functions import lazy_convert_to_datetime, lazy_iso_format_datetime
 from .schedule import Schedule, ScheduleStatus
 from .charge import Charge
@@ -17,7 +17,7 @@ from .connectivity_status import ConnectivityStatus
 _LOGGER: logging.Logger = logging.getLogger(__package__)
 
 
-class StatusName(StrEnum):
+class StatusName(StringEnum):
     """An ENUM representing the statuses for a given connector/door on a pod point pod"""
     AVAILABLE      = "Available"
     UNAVAILABLE    = "Unavailable"
@@ -26,7 +26,7 @@ class StatusName(StrEnum):
     SUSPENDED_EV   = "Charged*"
 
 
-class StatusKeyName(StrEnum):
+class StatusKeyName(StringEnum):
     """"An ENUM representing the status key names for a pod connector/door"""
     AVAILABLE      = "available"
     UNAVAILABLE    = "unavailable"

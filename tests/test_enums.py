@@ -1,8 +1,10 @@
 import json
+from enum import auto
 
 import pytest
 
 from podpointclient.charge_mode import ChargeMode
+from podpointclient.helpers.enums import StringEnum
 from podpointclient.pod import StatusName, StatusKeyName
 
 
@@ -41,3 +43,12 @@ def test_string_enum_behaviour(enum_class, expected):
         assert "%s" % member == value
         assert json.dumps(member) == json.dumps(value)
         assert json.dumps({member: member}) == json.dumps({value: value})
+
+
+def test_auto_uses_the_member_name():
+    class Example(StringEnum):
+        UPPER_CASE = auto()
+        MixedCase = auto()
+
+    assert Example.UPPER_CASE == "UPPER_CASE"
+    assert Example.MixedCase == "MixedCase"
