@@ -1104,3 +1104,12 @@ async def test_closing_the_client_leaves_a_given_session_open():
             pass
 
         assert session.closed is False
+
+
+async def test_set_charge_mode_manual_with_an_empty_response_is_false():
+    async with aiohttp.ClientSession() as session:
+        client = PodPointClient(username="1233", password="1234", session=session)
+
+        with patch.object(client.auth, "async_update_access_token", AsyncMock()):
+            with patch.object(client, "_async_set_charge_mode", AsyncMock(return_value=None)):
+                assert await client.async_set_charge_mode_manual(pod=Pod(data={})) is False

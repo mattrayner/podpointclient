@@ -193,7 +193,7 @@ class Pod:
 
         self.statuses = []
         statuses_data = data.get('statuses') or []
-        for status in filter(None, statuses_data):
+        for status in (item for item in statuses_data if item is not None):
             self.statuses.append(
                 self.Status(
                     id       = status.get('id', None),
@@ -207,7 +207,7 @@ class Pod:
 
         self.unit_connectors = []
         unit_connectors_data = data.get('unit_connectors') or []
-        for unit_connector in filter(None, unit_connectors_data):
+        for unit_connector in (item for item in unit_connectors_data if item is not None):
             connector_data = unit_connector.get('connector') or {}
 
             socket_obj = None
@@ -236,7 +236,7 @@ class Pod:
 
         self.charge_schedules = []
         charge_schedules_data = data.get('charge_schedules') or []
-        for charge_schedule_data in filter(None, charge_schedules_data):
+        for charge_schedule_data in (item for item in charge_schedules_data if item is not None):
             status_data = charge_schedule_data.get('status', None)
             # Pod Point can return a null status, treat that as inactive
             status_obj = ScheduleStatus()

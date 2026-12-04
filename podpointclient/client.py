@@ -351,7 +351,8 @@ class PodPointClient:
         response = await self._async_set_charge_mode(pod, body)
 
         expected_response = (
-            response.ppid == pod.ppid 
+            response is not None
+            and response.ppid == pod.ppid 
             and response.requested_at is not None
             and response.received_at is not None
             and response.ends_at is None)

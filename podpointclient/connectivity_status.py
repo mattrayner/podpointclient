@@ -46,7 +46,7 @@ class Evse:
 
         connectors_data = data.get('connectors') or []
         self.connectors = []
-        for connector in filter(None, connectors_data):
+        for connector in (item for item in connectors_data if item is not None):
             self.connectors.append(self.Connector(data=connector))
 
         energy_offer_status_data = data.get('energyOfferStatus') or {}
@@ -145,7 +145,7 @@ class ConnectivityStatus:
         self.connected_components: List[str] = data.get('connectedComponents') or []
 
         self.evses: List[Evse] = []
-        for evse in filter(None, data.get('evses') or []):
+        for evse in (item for item in data.get('evses') or [] if item is not None):
             self.evses.append(Evse(data=evse))
 
     @property

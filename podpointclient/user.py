@@ -111,7 +111,7 @@ class User:
         self.locale: str         = data.get('locale', None)
         self.preferences: List[self.UserPreference] = []
 
-        for preference_data in filter(None, data.get('preferences') or []):
+        for preference_data in (item for item in data.get('preferences') or [] if item is not None):
             self.preferences.append(self.UserPreference(unitOfDistance=preference_data.get('unitOfDistance')))
 
         self.account: self.UserAccount = None

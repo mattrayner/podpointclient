@@ -17,7 +17,7 @@ class PodFactory:
         if pods_data is None:
             return pods
 
-        for pod_data in filter(None, pods_data):
+        for pod_data in (item for item in pods_data if item is not None):
             pods.append(Pod(data=pod_data))
 
         return pods
@@ -59,7 +59,7 @@ class ChargeFactory:
         if charge_data is None:
             return charges
 
-        for charge in filter(None, charge_data):
+        for charge in (item for item in charge_data if item is not None):
             charges.append(Charge(data=charge))
 
         return charges
@@ -83,7 +83,7 @@ class FirmwareFactory:
         if firmware_data is None:
             return firmwares
 
-        for firmware in filter(None, firmware_data):
+        for firmware in (item for item in firmware_data if item is not None):
             firmwares.append(Firmware(data=firmware))
 
         return firmwares

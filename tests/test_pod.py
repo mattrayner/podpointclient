@@ -308,3 +308,7 @@ def test_pod_accepts_null_collections(key):
 @pytest.mark.parametrize("key", ["statuses", "unit_connectors", "charge_schedules"])
 def test_pod_ignores_null_list_entries(key):
     assert Pod(data={key: [None]}).dict[key] == []
+
+
+def test_pod_keeps_empty_list_entries():
+    assert len(Pod(data={"statuses": [{}, None]}).statuses) == 1
