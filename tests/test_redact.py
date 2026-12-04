@@ -241,3 +241,9 @@ async def test_non_json_response_does_not_chain_url():
 
     assert exc_info.value.__cause__ is None
     assert exc_info.value.__suppress_context__
+
+
+def test_top_level_names_in_error_body_are_redacted():
+    body = json.dumps({"name": SECRET, "description": SECRET})
+
+    assert SECRET not in redact_body(body)

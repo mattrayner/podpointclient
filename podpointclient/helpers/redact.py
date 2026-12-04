@@ -117,8 +117,7 @@ def redact_body(body: str) -> str:
     try:
         data = json.loads(body)
         if isinstance(data, (dict, list)):
-            # The top level of an error response describes the error
-            return json.dumps(redact(data, "error"))
+            return json.dumps(redact(data))
     except Exception:  # pylint: disable=broad-except
         pass
 
