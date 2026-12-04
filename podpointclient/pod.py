@@ -238,7 +238,8 @@ class Pod:
         charge_schedules_data = data.get('charge_schedules', [])
         for charge_schedule_data in charge_schedules_data:
             status_data = charge_schedule_data.get('status', None)
-            status_obj = None
+            # Pod Point can return a null status, treat that as inactive
+            status_obj = ScheduleStatus()
             if status_data:
                 status_obj = ScheduleStatus(
                     is_active = status_data.get('is_active', None)

@@ -12,6 +12,7 @@
 * `Client.async_set_schedule` now keeps the pod's existing schedule times (taken from its first schedule, including overnight windows) - @blundell
 * Fix `Client.async_set_charge_mode_smart` not updating the access token first
 * Fix crashes in `ChargeOverride.to_json`, `Pod.charge_mode`, serialising a connector with no socket, and `ConnectivityStatus` with no EVSEs or connectors
+* Fix a crash when a charge schedule has a null status
 * Declare the `async-timeout` dependency, and remove the unrelated `pyt` dependency
 
 ## v1.6.1

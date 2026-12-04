@@ -283,3 +283,10 @@ def test_connector_without_socket_serialisation():
     pod = Pod(data={"unit_connectors": [{"connector": {"id": 1}}]})
 
     assert pod.dict['unit_connectors'][0]['connector']['socket'] is None
+
+
+def test_schedule_with_null_status_is_inactive():
+    pod = Pod(data={"charge_schedules": [{"start_day": 1, "status": None}]})
+
+    assert pod.charge_schedules[0].is_active is False
+    assert pod.dict["charge_schedules"][0]["status"] == {"is_active": False}
