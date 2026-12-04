@@ -1,28 +1,35 @@
 """A set of helper functions used internally"""
-from typing import Any, Dict
+from typing import Any, Dict, Optional, cast
 import asyncio
 import logging
 from datetime import datetime
+from json import loads
 import re
 
 import aiohttp
 
 from ..errors import APIError, ApiConnectionError
+from .redact import redact_text
 
 
 TIMEOUT=10
 HEADERS = {"Content-type": "application/json; charset=UTF-8"}
 
+# Google's Identity Toolkit reports throttling as a 400 with one of these
+# messages, which must not look like rejected credentials.
+TEMPORARY_ERROR_MESSAGES = ("TOO_MANY_ATTEMPTS_TRY_LATER", "QUOTA_EXCEEDED")
+TEMPORARY_ERROR_REASONS = ("rateLimitExceeded", "userRateLimitExceeded")
+
 _LOGGER: logging.Logger = logging.getLogger(__package__)
 
-def auth_headers(access_token: str) -> Dict[str, str]:
+def auth_headers(access_token: Optional[str]) -> Dict[str, str]:
     """Given an access token, return the headers we should send to pod point."""
     auth_header = {"Authorization": f"Bearer {access_token}"}
     combined_headers = HEADERS.copy()
     combined_headers.update(auth_header)
     return combined_headers
 
-async def async_read_json(response: aiohttp.ClientResponse) -> Any:
+async def async_read_json(response: aiohttp.ClientResponse) -> Optional[Dict[str, Any]]:
     """Read a JSON object (or null) from a response, raising library errors.
 
     These are never AuthError or SessionError, as an unreadable reply (such as a
@@ -31,23 +38,53 @@ async def async_read_json(response: aiohttp.ClientResponse) -> Any:
         json = await response.json()
     except aiohttp.ContentTypeError as exception:
         raise APIError(
-            f"Unexpected non-JSON response ({response.status}) from Pod Point"
-        ) from exception
+            f"Unexpected non-JSON response ({response.status}) from Pod Point",
+            status=response.status
+        ) from None  # the aiohttp error holds the request URL
     except ValueError as exception:
         raise APIError(
-            f"Invalid JSON in response ({response.status}) from Pod Point"
+            f"Invalid JSON in response ({response.status}) from Pod Point",
+            status=response.status
         ) from exception
     except (aiohttp.ClientError, asyncio.TimeoutError) as exception:
         raise ApiConnectionError(
-            f"Error reading response from Pod Point - {exception}"
-        ) from exception
+            f"Error reading response from Pod Point - {redact_text(exception)}",
+            status=response.status
+        ) from None
 
     if json is not None and not isinstance(json, dict):
-        raise APIError(f"Unexpected JSON in response ({response.status}) from Pod Point")
+        raise APIError(
+            f"Unexpected JSON in response ({response.status}) from Pod Point",
+            status=response.status
+        )
 
-    return json
+    return cast(Optional[Dict[str, Any]], json)
 
-def lazy_convert_to_datetime(date_string: str) -> datetime:
+def is_temporary_error(status: int, body: Any) -> bool:
+    """Is an error response temporary (rate limiting or a server error), rather
+    than a rejection of the request or credentials?"""
+    if status == 429 or status >= 500:
+        return True
+
+    try:
+        if isinstance(body, str):
+            body = loads(body)
+        error = body["error"]
+        message = error.get("message")
+        error_status = error.get("status")
+        reasons = [
+            item.get("reason") for item in error.get("errors") or [] if isinstance(item, dict)
+        ]
+    except (ValueError, TypeError, KeyError, AttributeError, RecursionError):
+        return False
+
+    if isinstance(message, str) and message.split(" ", 1)[0] in TEMPORARY_ERROR_MESSAGES:
+        return True
+    if any(reason in TEMPORARY_ERROR_REASONS for reason in reasons):
+        return True
+    return bool(error_status == "RESOURCE_EXHAUSTED")
+
+def lazy_convert_to_datetime(date_string: Optional[str]) -> Optional[datetime]:
     """Convert a string datetime representation to a time-zoned datetime object."""
     if date_string is None or not isinstance(date_string, str):
         return None
@@ -64,16 +101,20 @@ def lazy_convert_to_datetime(date_string: str) -> datetime:
         date_string
     )
 
-    date_time = None
+    date_time: Optional[datetime] = None
     # Example: 2022-01-25T09:00:00+00:00
     try:
         date_time = datetime.fromisoformat(date_string)
     except ValueError as error:
-        _LOGGER.warning("Tried to convert '%s' to datetime but got: %s", date_string, error)
+        _LOGGER.warning(
+            "Tried to convert '%s' to datetime but got: %s",
+            redact_text(date_string),
+            redact_text(error)
+        )
 
     return date_time
 
-def lazy_iso_format_datetime(date_time: datetime) -> str:
+def lazy_iso_format_datetime(date_time: Optional[datetime]) -> Optional[str]:
     """Format a datetime object into an iso_format, if a datetime is passed."""
     if not isinstance(date_time, datetime):
         return None

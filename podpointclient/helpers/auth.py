@@ -3,18 +3,21 @@
 import asyncio
 import logging
 from datetime import datetime, timedelta
-from typing import Callable
+from typing import Any, Callable, Dict, NoReturn, Optional, Type, Union
 
 import aiohttp
 
-from ..errors import APIError, AuthError, MfaError, MfaInvalidCode, MfaRequired, SessionError
+from ..errors import (
+    APIError, ApiServerError, AuthError, MfaError, MfaInvalidCode, MfaRequired, SessionError
+)
 from .session import Session
 from ..endpoints import (
     GOOGLE_BASE_URL, PASSWORD_VERIFY, GOOGLE_TOKEN_BASE_URL, TOKEN,
     MFA_START, MFA_FINALIZE,
 )
-from .functions import HEADERS, async_read_json
+from .functions import HEADERS, async_read_json, is_temporary_error
 from .api_wrapper import APIWrapper
+from .redact import debug_error_body, redact_body
 
 _LOGGER: logging.Logger = logging.getLogger(__package__)
 
@@ -25,28 +28,28 @@ class Auth():
         email: str,
         password: str,
         session: aiohttp.ClientSession,
-        http_debug: bool = None,
-        refresh_token: str = None,
-        on_refresh_token: Callable[[str], None] = None,
-    ):
+        http_debug: Optional[bool] = None,
+        refresh_token: Optional[str] = None,
+        on_refresh_token: Optional[Callable[[str], None]] = None,
+    ) -> None:
         self.email: str = email
         self.password: str = password
-        self.access_token: str = None
-        self.refresh_token: str = refresh_token
-        self._on_refresh_token = on_refresh_token
-        self._reported_refresh_token: str = refresh_token
+        self.access_token: Optional[str] = None
+        self.refresh_token: Optional[str] = refresh_token
+        self._on_refresh_token: Optional[Callable[[str], None]] = on_refresh_token
+        self._reported_refresh_token: Optional[str] = refresh_token
         self._token_lock = asyncio.Lock()
-        self._mfa_pending_credential = None
-        self._mfa_enrollment_id = None
-        self._mfa_session_info = None
-        self.access_token_expiry: datetime = None
-        self.session: Session = None
+        self._mfa_pending_credential: Optional[str] = None
+        self._mfa_enrollment_id: Optional[str] = None
+        self._mfa_session_info: Optional[str] = None
+        self.access_token_expiry: Optional[datetime] = None
+        self.session: Optional[Session] = None
         self._session: aiohttp.ClientSession = session
         self._api_wrapper: APIWrapper = APIWrapper(session=self._session)
         self._http_debug: bool = http_debug if http_debug is not None else False
 
     @property
-    def user_id(self):
+    def user_id(self) -> Optional[str]:
         """Return the user_id for a given session"""
         if self.session:
             return self.session.user_id
@@ -65,7 +68,11 @@ class Auth():
 
     def access_token_expired(self) -> bool:
         """Is the current access token expired"""
-        return self.access_token_set() and datetime.now() > self.access_token_expiry
+        return (
+            self.access_token_set()
+            and self.access_token_expiry is not None
+            and datetime.now() > self.access_token_expiry
+        )
 
     async def async_update_access_token(self) -> bool:
         """Update access token, if needed."""
@@ -113,7 +120,10 @@ class Auth():
             if session_created is False:
                 self.access_token_expiry = None
                 # Not a SessionError: nothing suggests the credentials are bad
-                raise APIError("No session data in response from Pod Point")
+                raise APIError(
+                    "No session data in response from Pod Point",
+                    status=session.response_status
+                )
 
             self.session = session
 
@@ -133,8 +143,9 @@ class Auth():
         refresh_token_response = 'refreshToken'
         expires_in_response = 'expiresIn'
 
+        body: Union[str, Dict[str, Any]]
         try:
-            wrapper = APIWrapper(session=self._session)
+            wrapper = APIWrapper(session=self._session, http_debug=self._http_debug)
 
             if refresh:
                 _LOGGER.debug('Refreshing access token')
@@ -165,7 +176,9 @@ class Auth():
 
             json = await async_read_json(response)
             if json is None:
-                raise APIError("Empty authentication response from Pod Point")
+                raise APIError(
+                    "Empty authentication response from Pod Point", status=response.status
+                )
             if not refresh and json.get("mfaPendingCredential"):
                 self._prepare_mfa(json)
                 raise MfaRequired()
@@ -183,16 +196,18 @@ class Auth():
                 _LOGGER.debug("Received authentication token response")
         except AuthError as exception:
             raise exception
+        # The credentials were accepted, so a malformed response is not an AuthError
         except KeyError as exception:
-            raise AuthError(
-                response.status,
-                f"Error processing access token response. {exception} not found in json."
+            raise APIError(
+                f"Error processing access token response ({response.status}). "
+                f"{exception} not found in json.",
+                status=response.status
             ) from exception
         except (TypeError, ValueError) as exception:
-            raise AuthError(
-                response.status,
-                f"Error processing access token response. \
-When calculating expiry date, got: {exception}."
+            raise APIError(
+                f"Error processing access token response ({response.status}). \
+When calculating expiry date, got: {exception}.",
+                status=response.status
             ) from exception
         except APIError as exception:
             raise exception
@@ -201,7 +216,11 @@ When calculating expiry date, got: {exception}."
 
     def _report_refresh_token(self) -> None:
         """Tell the caller about a refresh token it has not seen yet"""
-        if self._on_refresh_token is None or self.refresh_token == self._reported_refresh_token:
+        if (
+            self._on_refresh_token is None
+            or self.refresh_token is None
+            or self.refresh_token == self._reported_refresh_token
+        ):
             return
         try:
             self._on_refresh_token(self.refresh_token)
@@ -209,7 +228,7 @@ When calculating expiry date, got: {exception}."
         except Exception:  # pylint: disable=broad-except
             _LOGGER.exception("on_refresh_token callback failed")
 
-    def _prepare_mfa(self, response: dict) -> None:
+    def _prepare_mfa(self, response: Dict[str, Any]) -> None:
         self._mfa_pending_credential = None
         self._mfa_enrollment_id = None
         self._mfa_session_info = None
@@ -228,11 +247,15 @@ When calculating expiry date, got: {exception}."
         if not self._mfa_pending_credential:
             raise MfaError(400, "No pending two-step verification")
         self._mfa_session_info = None
-        response = await self._mfa_request(MFA_START, {
-            "mfaPendingCredential": self._mfa_pending_credential,
-            "mfaEnrollmentId": self._mfa_enrollment_id,
-            "phoneSignInInfo": {},
-        })
+        try:
+            response = await self._mfa_request(MFA_START, {
+                "mfaPendingCredential": self._mfa_pending_credential,
+                "mfaEnrollmentId": self._mfa_enrollment_id,
+                "phoneSignInInfo": {},
+            })
+        except ApiServerError as exception:
+            # Callers expect only MfaError when starting the challenge
+            raise MfaError(exception.status, "Verification request failed") from exception
         self._mfa_session_info = response.get("phoneResponseInfo", {}).get("sessionInfo")
         if not self._mfa_session_info:
             raise MfaError(200, "Missing SMS session")
@@ -256,31 +279,41 @@ When calculating expiry date, got: {exception}."
         self.refresh_token = response["refreshToken"]
         return await self.async_update_access_token()
 
-    async def _mfa_request(self, url: str, body: dict) -> dict:
+    async def _mfa_request(self, url: str, body: Dict[str, Any]) -> Dict[str, Any]:
         # MFA request and response bodies contain one-time credentials.
         try:
             async with self._session.post(
                 url, json=body, timeout=aiohttp.ClientTimeout(total=10)
             ) as response:
+                # Rate limiting and server errors are worth retrying, whatever the body
+                if is_temporary_error(response.status, None):
+                    raise ApiServerError(response.status, "Verification request failed")
                 try:
                     payload = await response.json()
-                except ValueError:
+                except (ValueError, aiohttp.ContentTypeError):
                     raise MfaError(response.status, "Invalid verification response") from None
                 if not isinstance(payload, dict):
                     raise MfaError(response.status, "Invalid verification response")
                 if response.status != 200:
-                    if payload.get("error", {}).get("message") == "INVALID_CODE":
+                    if is_temporary_error(response.status, payload):
+                        raise ApiServerError(response.status, "Verification request failed")
+                    error = payload.get("error")
+                    if isinstance(error, dict) and error.get("message") == "INVALID_CODE":
                         raise MfaInvalidCode(response.status, "Incorrect verification code")
                     raise MfaError(response.status, "Verification request failed")
                 return payload
         except (aiohttp.ClientError, asyncio.TimeoutError):
             raise MfaError(0, "Could not contact the verification service") from None
 
-    async def __handle_response_error(self, response, error_class):
+    async def __handle_response_error(
+        self,
+        response: aiohttp.ClientResponse,
+        error_class: Type[APIError]
+    ) -> NoReturn:
         status = response.status
-        response = await response.text()
+        body = await response.text()
 
         if self._http_debug:
-            _LOGGER.debug(response)
+            _LOGGER.debug(debug_error_body(body, getattr(response, "content_type", None)))
 
-        raise error_class(status, response)
+        raise error_class(status, redact_body(body))

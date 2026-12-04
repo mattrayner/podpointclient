@@ -1,6 +1,6 @@
 from datetime import datetime, timedelta
 from timeit import repeat
-from podpointclient.errors import SessionError
+from podpointclient.errors import APIError, SessionError
 from podpointclient.helpers.session import Session
 import aiohttp
 import asyncio
@@ -34,6 +34,18 @@ async def test_create_happy_path(aiohttp_client):
             assert session.user_id == '1234'
             assert session.session_id == '5678'
 
+@pytest.mark.asyncio
+async def test_create_stores_an_int_user_id_as_a_string():
+    session_response = {"sessions": {"id": "5678", "user_id": 1234}}
+
+    with aioresponses() as m:
+        m.post(f'{API_BASE_URL}{SESSIONS}', payload=session_response)
+
+        async with aiohttp.ClientSession() as session:
+            session = Session(email='test@example.com', password='foo',access_token='1234', session=session)
+            assert await session.create() is True
+            assert session.user_id == '1234'
+
 async def test_session_401_error():
     with aioresponses() as m:
         m.post(f'{API_BASE_URL}{SESSIONS}', status=401, body="bar error")
@@ -44,7 +56,7 @@ async def test_session_401_error():
             with pytest.raises(SessionError) as exc_info:   
                 await session.create()
 
-            assert "Session Error (401) - bar error" in str(exc_info.value)
+            assert "Session Error (401) - <non-JSON body omitted, 9 characters>" in str(exc_info.value)
 
 async def test_session_json_error():
     session_response = {
@@ -59,10 +71,12 @@ async def test_session_json_error():
         async with aiohttp.ClientSession() as session:
             session = Session(email='test@example.com', password='foo',access_token='1234', session=session)
 
-            with pytest.raises(SessionError) as exc_info:   
+            with pytest.raises(APIError) as exc_info:   
                 await session.create()
 
-            assert "Session Error (200) - Error processing session response. Unable to find key: 'id' within json." in str(exc_info.value)
+            assert "Error processing session response (200). Unable to find key: 'id' within json." in str(exc_info.value)
+            assert not isinstance(exc_info.value, SessionError)
+            assert exc_info.value.status == 200
 
 
 def test_session_error_keeps_the_status():

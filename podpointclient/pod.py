@@ -1,12 +1,11 @@
 """Representation of a Pod from pod point"""
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Dict, Any, List, Union
-from enum import auto
+from typing import Dict, Any, List, Optional, Union
 import json
 import logging
-from strenum import StrEnum, KebabCaseStrEnum
 
+from .helpers.enums import StringEnum
 from .helpers.functions import lazy_convert_to_datetime, lazy_iso_format_datetime
 from .schedule import Schedule, ScheduleStatus
 from .charge import Charge
@@ -18,7 +17,7 @@ from .connectivity_status import ConnectivityStatus
 _LOGGER: logging.Logger = logging.getLogger(__package__)
 
 
-class StatusName(StrEnum):
+class StatusName(StringEnum):
     """An ENUM representing the statuses for a given connector/door on a pod point pod"""
     AVAILABLE      = "Available"
     UNAVAILABLE    = "Unavailable"
@@ -27,25 +26,25 @@ class StatusName(StrEnum):
     SUSPENDED_EV   = "Charged*"
 
 
-class StatusKeyName(KebabCaseStrEnum):
+class StatusKeyName(StringEnum):
     """"An ENUM representing the status key names for a pod connector/door"""
-    AVAILABLE      = auto()
-    UNAVAILABLE    = auto()
-    CHARGING       = auto()
-    OUT_OF_SERVICE = auto()
-    SUSPENDED_EV   = auto()
+    AVAILABLE      = "available"
+    UNAVAILABLE    = "unavailable"
+    CHARGING       = "charging"
+    OUT_OF_SERVICE = "out-of-service"
+    SUSPENDED_EV   = "suspended-ev"
 
 
 @dataclass
 class Socket:
     """Representation of a Socket within a Connector within a Pod from pod point"""
-    type: str
-    description: str
-    ocpp_name: str
-    ocpp_code: int
+    type: Optional[str]
+    description: Optional[str]
+    ocpp_name: Optional[str]
+    ocpp_code: Optional[int]
 
     @property
-    def dict(self):
+    def dict(self) -> Dict[str, Any]:
         """Dictionary conversion for a Socket"""
         return {
             "type": self.type,
@@ -54,7 +53,7 @@ class Socket:
             "ocpp_code": self.ocpp_code
         }
 
-    def to_json(self):
+    def to_json(self) -> str:
         """JSON representation of a socket"""
         return json.dumps(self.dict, ensure_ascii=False)
 
@@ -62,14 +61,14 @@ class Socket:
 @dataclass
 class FirmwareVersion:
     """Representation of the Firmware Version object reported by PodPoint"""
-    manifest_id: str
+    manifest_id: Optional[str]
 
     @property
-    def dict(self):
+    def dict(self) -> Dict[str, Any]:
         """Dictionary conversion for FirmwareVersion"""
         return { "manifest_id": self.manifest_id }
 
-    def to_json(self):
+    def to_json(self) -> str:
         """JSON representation of a FirmwareVersion object"""
         return json.dumps(self.dict, ensure_ascii=False)
 
@@ -77,24 +76,24 @@ class FirmwareVersion:
 @dataclass
 class FirmwareStatus:
     """Representation of the FirmwareStatus object reported by PodPoint"""
-    is_update_available: bool
+    is_update_available: Optional[bool]
 
     @property
-    def dict(self):
+    def dict(self) -> Dict[str, Any]:
         """Dictionary conversion of FirmwareStatus"""
         return { "is_update_available": self.is_update_available }
 
-    def to_json(self):
+    def to_json(self) -> str:
         """JSON representation of a FirmwareStatus object"""
         return json.dumps(self.dict, ensure_ascii=False)
 
 
 class Firmware:
     """Representation of the pod's Firmware report"""
-    def __init__(self, data: Dict[str, Any]):
-        self.serial_number: str            = data.get('serial_number', None)
-        self.version_info: FirmwareVersion = None
-        self.update_status: FirmwareStatus = None
+    def __init__(self, data: Dict[str, Any]) -> None:
+        self.serial_number: Optional[str]            = data.get('serial_number', None)
+        self.version_info: Optional[FirmwareVersion] = None
+        self.update_status: Optional[FirmwareStatus] = None
 
         firmware_version_data = data.get('version_info', None)
         if firmware_version_data:
@@ -109,14 +108,14 @@ class Firmware:
             )
 
     @property
-    def firmware_version(self) -> str:
+    def firmware_version(self) -> Optional[str]:
         if self.version_info is None:
             return None
 
         return self.version_info.manifest_id
 
     @property
-    def update_available(self) -> bool:
+    def update_available(self) -> Optional[bool]:
         if self.update_status is None:
             return None
 
@@ -124,7 +123,7 @@ class Firmware:
 
     @property
     def dict(self) -> Dict[str, Any]:
-        dictionary = {
+        dictionary: Dict[str, Any] = {
             "serial_number": self.serial_number,
             "version_info": None,
             "update_status": None
@@ -138,39 +137,39 @@ class Firmware:
 
         return dictionary
 
-    def to_json(self):
+    def to_json(self) -> str:
         """JSON representation of a Firmware object"""
         return json.dumps(self.dict, ensure_ascii=False)
 
 
 class Pod:
     """Representation of a Pod from pod point"""
-    def __init__(self, data: Dict[str, Any]):
-        self.id: int                   = data.get('id', None)
-        self.name: str                 = data.get('name', None)
-        self.ppid: str                 = data.get('ppid', None)
-        self.payg: bool                = data.get('payg', None)
-        self.home: bool                = data.get('home', None)
-        self.public: bool              = data.get('public', None)
-        self.ev_zone: bool              = data.get('evZone', None)
-        self.address_id: int           = data.get('address_id', None)
-        self.description: str          = data.get('description', "")
-        self.commissioned_at: datetime = lazy_convert_to_datetime(data.get('commissioned_at', None))
-        self.created_at: datetime      = lazy_convert_to_datetime(data.get('created_at', None))
-        self.last_contact_at: datetime = lazy_convert_to_datetime(data.get('last_contact_at', None))
-        self.contactless_enabled: bool = data.get('contactless_enabled', None)
-        self.unit_id: int              = data.get('unit_id', None)
-        self.timezone: str             = data.get('timezone', None)
-        self.price: int                = data.get('price', None)
+    def __init__(self, data: Dict[str, Any]) -> None:
+        self.id: Optional[int]                   = data.get('id', None)
+        self.name: Optional[str]                 = data.get('name', None)
+        self.ppid: Optional[str]                 = data.get('ppid', None)
+        self.payg: Optional[bool]                = data.get('payg', None)
+        self.home: Optional[bool]                = data.get('home', None)
+        self.public: Optional[bool]              = data.get('public', None)
+        self.ev_zone: Optional[bool]             = data.get('evZone', None)
+        self.address_id: Optional[int]           = data.get('address_id', None)
+        self.description: Optional[str]          = data.get('description', "")
+        self.commissioned_at: Optional[datetime] = lazy_convert_to_datetime(data.get('commissioned_at', None))
+        self.created_at: Optional[datetime]      = lazy_convert_to_datetime(data.get('created_at', None))
+        self.last_contact_at: Optional[datetime] = lazy_convert_to_datetime(data.get('last_contact_at', None))
+        self.contactless_enabled: Optional[bool] = data.get('contactless_enabled', None)
+        self.unit_id: Optional[int]              = data.get('unit_id', None)
+        self.timezone: Optional[str]             = data.get('timezone', None)
+        self.price: Optional[int]                = data.get('price', None)
         self.charges: List[Charge]     = []
         self.total_kwh: float          = 0.0
         self.total_charge_seconds: int = 0
         self.current_kwh: float        = 0.0
         self.total_cost: int           = 0
-        self.offering_energy: bool     = False
-        self.last_message_at: datetime = None
-        self.charging_state: str       = None
-        self.connectivity_status: ConnectivityStatus = None
+        self.offering_energy: Optional[bool]     = False
+        self.last_message_at: Optional[datetime] = None
+        self.charging_state: Optional[str]       = None
+        self.connectivity_status: Optional[ConnectivityStatus] = None
 
         self.firmware: Union[Firmware, None] = None
 
@@ -191,7 +190,7 @@ class Pod:
             lng = location_data.get('lng', 0.0)
         )
 
-        self.statuses = []
+        self.statuses: List[Pod.Status] = []
         statuses_data = data.get('statuses') or []
         for status in (item for item in statuses_data if item is not None):
             self.statuses.append(
@@ -205,12 +204,12 @@ class Pod:
                 )
             )
 
-        self.unit_connectors = []
+        self.unit_connectors: List[Pod.Connector] = []
         unit_connectors_data = data.get('unit_connectors') or []
         for unit_connector in (item for item in unit_connectors_data if item is not None):
             connector_data = unit_connector.get('connector') or {}
 
-            socket_obj = None
+            socket_obj: Optional[Socket] = None
             socket_data = connector_data.get('socket', None)
             if socket_data is not None:
                 socket_obj = Socket(
@@ -234,7 +233,7 @@ class Pod:
                 )
             )
 
-        self.charge_schedules = []
+        self.charge_schedules: List[Schedule] = []
         charge_schedules_data = data.get('charge_schedules') or []
         for charge_schedule_data in (item for item in charge_schedules_data if item is not None):
             status_data = charge_schedule_data.get('status', None)
@@ -256,7 +255,7 @@ class Pod:
                 )
             )
 
-        self.charge_override = None
+        self.charge_override: Optional[ChargeOverride] = None
         charge_override_data = data.get('charge_override', None)
         if charge_override_data is not None:
             self.charge_override = ChargeOverride(data=charge_override_data)
@@ -265,7 +264,7 @@ class Pod:
     @property
     def dict(self) -> Dict[str, Any]:
         """Dictionary representaion of a Pod"""
-        dictionary = {
+        dictionary: Dict[str, Any] = {
             "id": self.id,
             "name": self.name,
             "ppid": self.ppid,
@@ -323,7 +322,7 @@ class Pod:
         return json.dumps(self.dict, ensure_ascii=False)
     
     @property
-    def charge_mode(self) -> ChargeMode:
+    def charge_mode(self) -> Optional[ChargeMode]:
         """what is the current charge override mode?"""
         override = self.charge_override
 
@@ -346,16 +345,16 @@ class Pod:
     @dataclass
     class Model:
         """Representation of a Model within a Pod from pod point"""
-        id: int
-        name: str
-        vendor: str
-        supports_payg: bool = False
-        supports_ocpp: bool = False
-        supports_contactless: bool = False
-        image_url: str = None
+        id: Optional[int]
+        name: Optional[str]
+        vendor: Optional[str]
+        supports_payg: Optional[bool] = False
+        supports_ocpp: Optional[bool] = False
+        supports_contactless: Optional[bool] = False
+        image_url: Optional[str] = None
 
         @property
-        def model(self) -> str:
+        def model(self) -> Optional[str]:
             """Returns the model name"""
             return self.name
 
@@ -380,11 +379,11 @@ class Pod:
     @dataclass
     class Location:
         """Representation of a Location within a Pod from pod point"""
-        lat: float
-        lng: float
+        lat: Optional[float]
+        lng: Optional[float]
 
         @property
-        def dict(self) -> Dict[str, str]:
+        def dict(self) -> Dict[str, Optional[float]]:
             """Dictionary representation of a Locatiom"""
             return {
                 "lat": self.lat,
@@ -399,12 +398,12 @@ class Pod:
     @dataclass
     class Status:
         """Representation of a Status within a Pod from pod point"""
-        id: int
-        name: StatusName
-        key_name: StatusKeyName
-        label: StatusName
-        door: str
-        door_id: int
+        id: Optional[int]
+        name: Optional[str]
+        key_name: Optional[str]
+        label: Optional[str]
+        door: Optional[str]
+        door_id: Optional[int]
 
         @property
         def dict(self) -> Dict[str, Any]:
@@ -426,18 +425,18 @@ class Pod:
     @dataclass
     class Connector:
         """Representation of a Connector within a Pod from pod point"""
-        id: int
-        door: str
-        door_id: int
-        power: int
-        current: int
-        voltage: int
-        charge_method: str
-        has_cable: bool
-        socket: Socket
+        id: Optional[int]
+        door: Optional[str]
+        door_id: Optional[int]
+        power: Optional[int]
+        current: Optional[int]
+        voltage: Optional[int]
+        charge_method: Optional[str]
+        has_cable: Optional[bool]
+        socket: Optional[Socket]
 
         @property
-        def dict(self) -> Dict[str, any]:
+        def dict(self) -> Dict[str, Any]:
             """Dictionary representation of a Connector"""
             return {
                 "id": self.id,

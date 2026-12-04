@@ -14,9 +14,30 @@
 #
 # See here for more info: https://docs.pytest.org/en/latest/fixture.html (note that
 # pytest includes fixtures OOB which you can use as defined on this page)
-from unittest.mock import patch
+import inspect
+from unittest.mock import Mock, patch
 
+import aioresponses.core
 import pytest
+from aiohttp import ClientResponse
+
+
+# aiohttp 3.14 added a required ``stream_writer`` argument to ClientResponse, which
+# aioresponses (0.7.9) does not pass, so every mocked response raises TypeError.
+# aiohttp only reads ``stream_writer.output_size``. Remove this once aioresponses
+# ships a fix (https://github.com/pnuckowski/aioresponses/pull/288).
+# Not handled here: on aiohttp 3.14 a mocked body over 128 KiB (twice the 64 KiB
+# StreamReader limit aioresponses uses) raises a bare AssertionError from
+# pause_reading, as aioresponses' protocol has no parser
+# (https://github.com/pnuckowski/aioresponses/pull/292).
+if 'stream_writer' in inspect.signature(ClientResponse).parameters:
+    class _MockedClientResponse(ClientResponse):
+        def __init__(self, *args, stream_writer=None, **kwargs):
+            if stream_writer is None:
+                stream_writer = Mock(output_size=0)
+            super().__init__(*args, stream_writer=stream_writer, **kwargs)
+
+    aioresponses.core.ClientResponse = _MockedClientResponse
 
 # import podpointclient.endpoints
 
