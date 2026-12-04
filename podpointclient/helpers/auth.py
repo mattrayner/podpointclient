@@ -13,7 +13,7 @@ from ..endpoints import (
     GOOGLE_BASE_URL, PASSWORD_VERIFY, GOOGLE_TOKEN_BASE_URL, TOKEN,
     MFA_START, MFA_FINALIZE,
 )
-from .functions import HEADERS
+from .functions import HEADERS, async_read_json
 from .api_wrapper import APIWrapper
 
 _LOGGER: logging.Logger = logging.getLogger(__package__)
@@ -104,7 +104,7 @@ class Auth():
             )
             try:
                 session_created = await session.create()
-            except Exception:
+            except BaseException:  # includes cancellation
                 # Without a session there is no user_id, so don't treat the
                 # access token as usable on the next call.
                 self.access_token_expiry = None
@@ -163,7 +163,9 @@ class Auth():
             if response.status != 200:
                 await self.__handle_response_error(response, AuthError)
 
-            json = await response.json()
+            json = await async_read_json(response)
+            if json is None:
+                raise APIError("Empty authentication response from Pod Point")
             if not refresh and json.get("mfaPendingCredential"):
                 self._prepare_mfa(json)
                 raise MfaRequired()
@@ -185,11 +187,6 @@ class Auth():
             raise AuthError(
                 response.status,
                 f"Error processing access token response. {exception} not found in json."
-            ) from exception
-        except aiohttp.ContentTypeError as exception:
-            raise AuthError(
-                response.status,
-                "Error processing access token response. Response was not JSON."
             ) from exception
         except (TypeError, ValueError) as exception:
             raise AuthError(

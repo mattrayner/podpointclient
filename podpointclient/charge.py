@@ -70,7 +70,7 @@ class Charge:
             self.formatted: List[ChargeDurationFormat] = []
 
             if formatted is not None and len(formatted) > 0:
-                for formatted_data in formatted:
+                for formatted_data in filter(None, formatted):
                     self.formatted.append(
                         ChargeDurationFormat(
                             value = formatted_data.get("value", None),

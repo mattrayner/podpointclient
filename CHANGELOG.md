@@ -12,7 +12,7 @@
 * `Pod.charge_mode` reports `SMART`, not `None`, once an override has expired
 * Fix `Vehicle.endYear` returning the start year
 * Fix crashes when the API returns `null` for nested objects or lists, or a vehicle has no image
-* Fix unrelated location and connectivity objects comparing as equal
+* Fix unrelated location and connectivity objects comparing as equal. These now compare by identity
 * Fix `example.py` on Python 3.14
 
 ## v1.7.0

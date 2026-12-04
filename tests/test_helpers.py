@@ -1,7 +1,6 @@
 import pytest
 from re import X
 from datetime import datetime, timezone, timedelta
-import pytest
 import pytz
 from podpointclient.helpers.functions import auth_headers, lazy_convert_to_datetime, lazy_iso_format_datetime
 import logging

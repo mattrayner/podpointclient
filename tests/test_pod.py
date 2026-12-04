@@ -303,3 +303,8 @@ def test_charge_mode_of_an_expired_override_is_smart():
     "model", "location", "statuses", "unit_connectors", "charge_schedules"])
 def test_pod_accepts_null_collections(key):
     assert Pod(data={key: None}).to_json()
+
+
+@pytest.mark.parametrize("key", ["statuses", "unit_connectors", "charge_schedules"])
+def test_pod_ignores_null_list_entries(key):
+    assert Pod(data={key: [None]}).dict[key] == []

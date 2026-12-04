@@ -1,9 +1,7 @@
 """Charge class, represents a 'Charge' from the podpoint apis"""
 
-from datetime import datetime
 from typing import Dict, Any, List
-from dataclasses import dataclass, field
-from .helpers.functions import lazy_convert_to_datetime
+from dataclasses import dataclass
 from .pod import Pod
 import json
 
@@ -113,7 +111,7 @@ class User:
         self.locale: str         = data.get('locale', None)
         self.preferences: List[self.UserPreference] = []
 
-        for preference_data in data.get('preferences') or []:
+        for preference_data in filter(None, data.get('preferences') or []):
             self.preferences.append(self.UserPreference(unitOfDistance=preference_data.get('unitOfDistance')))
 
         self.account: self.UserAccount = None

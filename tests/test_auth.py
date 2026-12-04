@@ -1,3 +1,5 @@
+from podpointclient.helpers.session import Session
+from unittest.mock import patch
 from podpointclient.errors import APIError, ApiConnectionError
 from datetime import datetime, timedelta
 from timeit import repeat
@@ -553,8 +555,10 @@ async def test_non_json_responses_raise_library_errors(url):
             "expiresIn": "1234", "idToken": "1234", "refreshToken": "1234"})
 
         async with aiohttp.ClientSession() as session:
-            with pytest.raises(APIError):
+            with pytest.raises(APIError) as exc_info:
                 await subject(session).async_update_access_token()
+
+            assert not isinstance(exc_info.value, (AuthError, SessionError))
 
 async def test_expired_token_without_a_refresh_token_uses_the_password():
     with aioresponses() as m:
@@ -568,3 +572,70 @@ async def test_expired_token_without_a_refresh_token_uses_the_password():
 
             assert await auth.async_update_access_token() is True
             assert auth.access_token == "5678"
+
+AUTH_PAYLOAD = {"expiresIn": "1234", "idToken": "1234", "refreshToken": "1234"}
+
+
+@pytest.mark.parametrize("url", [f'{GOOGLE_BASE_URL}{PASSWORD_VERIFY}', f'{API_BASE_URL}{SESSIONS}'])
+@pytest.mark.parametrize("body", ["{", "[1]", '"x"'])
+async def test_malformed_json_does_not_look_like_bad_credentials(url, body):
+    with aioresponses() as m:
+        m.post(url, body=body, content_type="application/json")
+        m.post(f'{GOOGLE_BASE_URL}{PASSWORD_VERIFY}', payload=AUTH_PAYLOAD)
+
+        async with aiohttp.ClientSession() as session:
+            with pytest.raises(APIError) as exc_info:
+                await subject(session).async_update_access_token()
+
+            assert not isinstance(exc_info.value, (AuthError, SessionError))
+
+
+@pytest.mark.parametrize("failure", [aiohttp.ClientPayloadError(), asyncio.TimeoutError()])
+async def test_failure_reading_the_session_body_is_a_connection_error(failure):
+    with aioresponses() as m:
+        m.post(f'{GOOGLE_BASE_URL}{PASSWORD_VERIFY}', payload=AUTH_PAYLOAD)
+        m.post(f'{API_BASE_URL}{SESSIONS}', payload={})
+
+        async with aiohttp.ClientSession() as session:
+            real = aiohttp.ClientResponse.json
+            calls = []
+
+            async def flaky(response, *args, **kwargs):
+                calls.append(1)
+                if len(calls) == 2:
+                    raise failure
+                return await real(response, *args, **kwargs)
+
+            with patch.object(aiohttp.ClientResponse, "json", flaky):
+                with pytest.raises(ApiConnectionError):
+                    await subject(session).async_update_access_token()
+
+
+async def test_cancelled_session_creation_is_retried():
+    with aioresponses() as m:
+        m.post(f'{GOOGLE_BASE_URL}{PASSWORD_VERIFY}', payload=AUTH_PAYLOAD)
+
+        async with aiohttp.ClientSession() as session:
+            auth = subject(session)
+
+            with patch.object(Session, "create", side_effect=asyncio.CancelledError):
+                with pytest.raises(asyncio.CancelledError):
+                    await auth.async_update_access_token()
+
+            assert auth.check_access_token() is False
+
+
+@pytest.mark.parametrize("url, body", [
+    (f'{GOOGLE_BASE_URL}{PASSWORD_VERIFY}', "null"),
+    (f'{API_BASE_URL}{SESSIONS}', '{"sessions": "x"}'),
+])
+async def test_unexpected_json_shapes_raise_api_error(url, body):
+    with aioresponses() as m:
+        m.post(url, body=body, content_type="application/json")
+        m.post(f'{GOOGLE_BASE_URL}{PASSWORD_VERIFY}', payload=AUTH_PAYLOAD)
+
+        async with aiohttp.ClientSession() as session:
+            with pytest.raises(APIError) as exc_info:
+                await subject(session).async_update_access_token()
+
+            assert not isinstance(exc_info.value, (AuthError, SessionError))

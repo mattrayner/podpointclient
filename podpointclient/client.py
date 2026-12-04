@@ -1,5 +1,4 @@
 """PodPoint Basic API Client."""
-import asyncio
 import logging
 from typing import Callable, Dict, Any, List, Union
 from datetime import datetime, timedelta
@@ -8,7 +7,7 @@ import aiohttp
 
 from .endpoints import API_BASE_URL, CHARGE_SCHEDULES, PODS, UNITS, USERS, CHARGES, FIRMWARE, AUTH, CHARGE_OVERRIDE, CHARGERS, CONNECTIVITY_STATUS, MOBILE_API_BASE_URL
 from .helpers.auth import Auth
-from .helpers.functions import auth_headers
+from .helpers.functions import async_read_json, auth_headers
 from .helpers.api_wrapper import APIWrapper
 from .factories import PodFactory, ScheduleFactory, ChargeFactory, FirmwareFactory, UserFactory, ChargeOverrideFactory, ConnectivityStatusFactory
 from .pod import Pod, Firmware
@@ -18,7 +17,7 @@ from .charge_override import ChargeOverride
 from .connectivity_status import ConnectivityStatus
 from .schedule import Schedule
 from .user import User
-from .errors import APIError, ApiConnectionError, ChargeOverrideValidationError
+from .errors import ChargeOverrideValidationError
 
 TIMEOUT = 10
 
@@ -434,20 +433,7 @@ class PodPointClient:
     async def _handle_json_response(self, response: aiohttp.ClientResponse) -> Dict[str, any]:
         """Given a Coroutine (assuming a response from ApiWrapper), await calling
         json() and if needed, debug log the response"""
-        try:
-            json = await response.json()
-        except aiohttp.ContentTypeError as exception:
-            raise APIError(
-                f"Unexpected non-JSON response ({response.status}) from Pod Point"
-            ) from exception
-        except ValueError as exception:
-            raise APIError(
-                f"Invalid JSON in response ({response.status}) from Pod Point"
-            ) from exception
-        except (aiohttp.ClientError, asyncio.TimeoutError) as exception:
-            raise ApiConnectionError(
-                f"Error reading response from Pod Point - {exception}"
-            ) from exception
+        json = await async_read_json(response)
 
         if self._http_debug:
             _LOGGER.debug(json)

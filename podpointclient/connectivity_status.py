@@ -1,8 +1,7 @@
 """Connectivity State class, represents a 'Connectivity State' from the podpoint apis"""
 
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import Dict, Any, List
-from dataclasses import dataclass, field
 from .helpers.functions import lazy_convert_to_datetime, lazy_iso_format_datetime
 import json
 
@@ -47,7 +46,7 @@ class Evse:
 
         connectors_data = data.get('connectors') or []
         self.connectors = []
-        for connector in connectors_data:
+        for connector in filter(None, connectors_data):
             self.connectors.append(self.Connector(data=connector))
 
         energy_offer_status_data = data.get('energyOfferStatus') or {}
@@ -146,7 +145,7 @@ class ConnectivityStatus:
         self.connected_components: List[str] = data.get('connectedComponents') or []
 
         self.evses: List[Evse] = []
-        for evse in data.get('evses') or []:
+        for evse in filter(None, data.get('evses') or []):
             self.evses.append(Evse(data=evse))
 
     @property

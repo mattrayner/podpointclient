@@ -96,5 +96,4 @@ def test_charge_accepts_null_values():
         "charging_duration", "billing_event", "location", "pod", "organisation")})
 
     assert charge.home is None
-    assert charge.location is not Charge(data={}).location
     assert charge.location != Charge(data={}).location

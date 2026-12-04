@@ -1,8 +1,13 @@
 """A set of helper functions used internally"""
-from typing import Dict
+from typing import Any, Dict
+import asyncio
 import logging
 from datetime import datetime
 import re
+
+import aiohttp
+
+from ..errors import APIError, ApiConnectionError
 
 
 TIMEOUT=10
@@ -16,6 +21,31 @@ def auth_headers(access_token: str) -> Dict[str, str]:
     combined_headers = HEADERS.copy()
     combined_headers.update(auth_header)
     return combined_headers
+
+async def async_read_json(response: aiohttp.ClientResponse) -> Any:
+    """Read a JSON object (or null) from a response, raising library errors.
+
+    These are never AuthError or SessionError, as an unreadable reply (such as a
+    maintenance page) does not mean the credentials are wrong."""
+    try:
+        json = await response.json()
+    except aiohttp.ContentTypeError as exception:
+        raise APIError(
+            f"Unexpected non-JSON response ({response.status}) from Pod Point"
+        ) from exception
+    except ValueError as exception:
+        raise APIError(
+            f"Invalid JSON in response ({response.status}) from Pod Point"
+        ) from exception
+    except (aiohttp.ClientError, asyncio.TimeoutError) as exception:
+        raise ApiConnectionError(
+            f"Error reading response from Pod Point - {exception}"
+        ) from exception
+
+    if json is not None and not isinstance(json, dict):
+        raise APIError(f"Unexpected JSON in response ({response.status}) from Pod Point")
+
+    return json
 
 def lazy_convert_to_datetime(date_string: str) -> datetime:
     """Convert a string datetime representation to a time-zoned datetime object."""
