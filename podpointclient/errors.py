@@ -2,6 +2,8 @@
 
 class APIError(Exception):
     """The most generic APIError"""
+    # HTTP status of the response that caused the error, if any
+    status = None
 
 class AuthError(APIError):
     """An error relating to authentication with pod point"""
@@ -34,8 +36,17 @@ class SessionError(APIError):
 
 class ApiConnectionError(APIError):
     """An error relating to connecting to pod point"""
-    def __init__(self, message):
+    def __init__(self, message, status=None):
+        self.status = status
         super().__init__(f'Connection Error: {message}')
+
+class ApiServerError(ApiConnectionError):
+    """A temporary server error, such as rate limiting (429) or a 5xx.
+
+    Never an AuthError or SessionError, as the credentials may be fine. Retry later."""
+    def __init__(self, status, response):  # pylint: disable=super-init-not-called
+        self.status = status
+        APIError.__init__(self, f'Server Error ({status}) - {response}')
 
 class ChargeOverrideValidationError(Exception):
     """An error relating to connecting to pod point"""

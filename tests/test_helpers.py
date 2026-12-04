@@ -2,7 +2,7 @@ import pytest
 from re import X
 from datetime import datetime, timezone, timedelta
 import pytz
-from podpointclient.helpers.functions import auth_headers, lazy_convert_to_datetime, lazy_iso_format_datetime
+from podpointclient.helpers.functions import auth_headers, is_temporary_error, lazy_convert_to_datetime, lazy_iso_format_datetime
 import logging
 
 def test_auth_headers():
@@ -45,3 +45,22 @@ def test_lazy_iso_format_datetime():
 ])
 def test_lazy_convert_to_datetime_unusual_formats(value, expected):
     assert lazy_convert_to_datetime(value).isoformat() == expected
+
+
+@pytest.mark.parametrize("status, body, expected", [
+    (429, "", True),
+    (500, None, True),
+    (503, "<html>", True),
+    (400, '{"error": {"message": "TOO_MANY_ATTEMPTS_TRY_LATER : Try again later."}}', True),
+    (400, {"error": {"message": "QUOTA_EXCEEDED"}}, True),
+    (403, '{"error": {"status": "RESOURCE_EXHAUSTED"}}', True),
+    (400, '{"error": {"message": "INVALID_PASSWORD"}}', False),
+    (400, '{"error": {"message": "INVALID_REFRESH_TOKEN"}}', False),
+    (400, '{"error": "invalid_grant"}', False),
+    (400, '{"error": {"message": 5}}', False),
+    (400, '["not", "a", "dict"]', False),
+    (400, "not json", False),
+    (401, None, False),
+])
+def test_is_temporary_error(status, body, expected):
+    assert is_temporary_error(status, body) is expected

@@ -7,7 +7,8 @@ from socket import gaierror
 import aiohttp
 import async_timeout
 
-from ..errors import APIError, AuthError, SessionError, ApiConnectionError
+from ..errors import APIError, AuthError, SessionError, ApiConnectionError, ApiServerError
+from .functions import is_temporary_error
 
 TIMEOUT=10
 HEADERS = {"Content-type": "application/json; charset=UTF-8"}
@@ -179,6 +180,9 @@ Received a None response when querying."
             message = f"Error connecting to Pod Point ({url}) - {exception}"
             raise ApiConnectionError(message) from exception
 
+        except ApiServerError:
+            raise
+
         except (AuthError, SessionError) as exception:
             _LOGGER.error(
                 "Authentication error when creating auth or session. (%s)",
@@ -194,4 +198,9 @@ Received a None response when querying."
         status = response.status
         response = await response.text()
 
-        raise exception_class(status, response)
+        if is_temporary_error(status, response):
+            raise ApiServerError(status, response)
+
+        error = exception_class(status, response)
+        error.status = status
+        raise error

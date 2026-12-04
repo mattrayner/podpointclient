@@ -73,6 +73,17 @@ except MfaRequired:
 
 Pass `on_refresh_token` to `PodPointClient` to be told about new refresh tokens, and pass the saved value back as `refresh_token` to sign in again without another SMS.
 
+### Errors
+
+Every error is an `APIError`, and errors raised from an HTTP response expose its status as `.status`.
+
+Error | Meaning
+---|---
+`AuthError`, `SessionError` | *The email, password or refresh token was rejected* - Ask the user to sign in again.
+`MfaRequired`, `MfaError`, `MfaInvalidCode` | *Two-step verification is needed, failed, or the code was wrong* - Subclasses of `AuthError`.
+`ApiConnectionError` | *Pod Point could not be reached* - Retry later.
+`ApiServerError` | *Rate limiting (429), a server error (5xx) or a sign-in throttled by Google* - A subclass of `ApiConnectionError`, never of `AuthError`. Retry later.
+
 ### Setting charging schedules
 
 > **NOTE:** According to Pod Point, schedules can take up to 5 minutes to be recognised by a device. This applies to both updating of a schedule affecting a device, and the device recognising that it is active/inactive due to entering/exiting a schedule window.

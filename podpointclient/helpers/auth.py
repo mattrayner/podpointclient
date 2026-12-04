@@ -7,13 +7,15 @@ from typing import Callable
 
 import aiohttp
 
-from ..errors import APIError, AuthError, MfaError, MfaInvalidCode, MfaRequired, SessionError
+from ..errors import (
+    APIError, ApiServerError, AuthError, MfaError, MfaInvalidCode, MfaRequired, SessionError
+)
 from .session import Session
 from ..endpoints import (
     GOOGLE_BASE_URL, PASSWORD_VERIFY, GOOGLE_TOKEN_BASE_URL, TOKEN,
     MFA_START, MFA_FINALIZE,
 )
-from .functions import HEADERS, async_read_json
+from .functions import HEADERS, async_read_json, is_temporary_error
 from .api_wrapper import APIWrapper
 
 _LOGGER: logging.Logger = logging.getLogger(__package__)
@@ -262,6 +264,9 @@ When calculating expiry date, got: {exception}."
             async with self._session.post(
                 url, json=body, timeout=aiohttp.ClientTimeout(total=10)
             ) as response:
+                # Rate limiting and server errors are worth retrying, whatever the body
+                if is_temporary_error(response.status, None):
+                    raise ApiServerError(response.status, "Verification request failed")
                 try:
                     payload = await response.json()
                 except ValueError:
@@ -269,6 +274,8 @@ When calculating expiry date, got: {exception}."
                 if not isinstance(payload, dict):
                     raise MfaError(response.status, "Invalid verification response")
                 if response.status != 200:
+                    if is_temporary_error(response.status, payload):
+                        raise ApiServerError(response.status, "Verification request failed")
                     if payload.get("error", {}).get("message") == "INVALID_CODE":
                         raise MfaInvalidCode(response.status, "Incorrect verification code")
                     raise MfaError(response.status, "Verification request failed")

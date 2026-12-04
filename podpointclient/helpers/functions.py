@@ -3,6 +3,7 @@ from typing import Any, Dict
 import asyncio
 import logging
 from datetime import datetime
+from json import loads
 import re
 
 import aiohttp
@@ -12,6 +13,10 @@ from ..errors import APIError, ApiConnectionError
 
 TIMEOUT=10
 HEADERS = {"Content-type": "application/json; charset=UTF-8"}
+
+# Google's Identity Toolkit reports throttling as a 400 with one of these
+# messages, which must not look like rejected credentials.
+TEMPORARY_ERROR_MESSAGES = ("TOO_MANY_ATTEMPTS_TRY_LATER", "QUOTA_EXCEEDED")
 
 _LOGGER: logging.Logger = logging.getLogger(__package__)
 
@@ -46,6 +51,25 @@ async def async_read_json(response: aiohttp.ClientResponse) -> Any:
         raise APIError(f"Unexpected JSON in response ({response.status}) from Pod Point")
 
     return json
+
+def is_temporary_error(status: int, body: Any) -> bool:
+    """Is an error response temporary (rate limiting or a server error), rather
+    than a rejection of the request or credentials?"""
+    if status == 429 or status >= 500:
+        return True
+
+    try:
+        if isinstance(body, str):
+            body = loads(body)
+        error = body["error"]
+        message = error.get("message")
+        error_status = error.get("status")
+    except (ValueError, TypeError, KeyError, AttributeError):
+        return False
+
+    if isinstance(message, str) and message.split(" ", 1)[0] in TEMPORARY_ERROR_MESSAGES:
+        return True
+    return error_status == "RESOURCE_EXHAUSTED"
 
 def lazy_convert_to_datetime(date_string: str) -> datetime:
     """Convert a string datetime representation to a time-zoned datetime object."""

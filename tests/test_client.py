@@ -972,6 +972,32 @@ async def test_async_set_charge_mode_manual_with_unexpected_response():
 
 @pytest.mark.asyncio
 @freeze_time("Jan 1st, 2022")
+async def test_async_set_charge_mode_manual_with_null_response():
+    auth_response = {
+        "idToken": "1234",
+        "expiresIn": "1234",
+        "refreshToken": "1234"
+    }
+    session_response = {
+        "sessions": {
+            "id": "1234",
+            "user_id": "1234"
+        }
+    }
+
+    with aioresponses() as m:
+        m.post(f'{GOOGLE_BASE_URL}{PASSWORD_VERIFY}', payload=auth_response)
+        m.post(f'{API_BASE_URL}{SESSIONS}', payload=session_response)
+        m.put(f'{API_BASE_URL}{UNITS}/1234{CHARGE_OVERRIDE}?timestamp=1640995200.0', status=200, body="null", content_type="application/json")
+
+        async with aiohttp.ClientSession() as session:
+            client = PodPointClient(username="1233", password="1234", session=session, include_timestamp=True)
+            override = await client.async_set_charge_mode_manual(pod=Pod(data={"ppid": "PSL-123456", "unit_id": 1234}))
+            assert override is False
+
+
+@pytest.mark.asyncio
+@freeze_time("Jan 1st, 2022")
 async def test_async_set_charge_mode_smart_with_204_response():
     auth_response = {
         "idToken": "1234",
