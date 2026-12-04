@@ -111,7 +111,7 @@ class User:
         self.role: str           = data.get('role', None)
         self.hasHomeCharge: int  = data.get('hasHomeCharge', 0)
         self.locale: str         = data.get('locale', None)
-        self.preferences: List[self.UserPreferences] = []
+        self.preferences: List[self.UserPreference] = []
 
         for preference_data in data.get('preferences') or []:
             self.preferences.append(self.UserPreference(unitOfDistance=preference_data.get('unitOfDistance')))
