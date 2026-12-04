@@ -2,7 +2,9 @@
 
 ## Unreleased
 
-* Rate limiting (429), server errors (5xx) and sign-ins throttled by Google (such as `TOO_MANY_ATTEMPTS_TRY_LATER`) now raise the new `ApiServerError` instead of `AuthError`, `SessionError` or `MfaError`, so they are not mistaken for rejected credentials. It subclasses `ApiConnectionError`
+* Rate limiting (429), server errors (5xx) and sign-ins throttled by Google (such as `TOO_MANY_ATTEMPTS_TRY_LATER`) now raise the new `ApiServerError` instead of `AuthError`, `SessionError` or `MfaError`, so they are not mistaken for rejected credentials. It subclasses `ApiConnectionError`. `async_start_mfa` still raises `MfaError` for these, with the status
+* A 429 or 5xx from any other call, such as getting pods or charges, now raises `ApiServerError`, a connection error, instead of a plain `APIError`
+* A malformed token or session response with a success status now raises `APIError` instead of `AuthError` or `SessionError`
 * Every `APIError` has a `status`, set to the HTTP status when the error came from a response
 * Add `PodPointClient.async_close` and `async with` support, closing only a session the client created
 * A session response with no session data now raises `APIError` instead of returning `False`

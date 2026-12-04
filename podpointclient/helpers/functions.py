@@ -17,6 +17,7 @@ HEADERS = {"Content-type": "application/json; charset=UTF-8"}
 # Google's Identity Toolkit reports throttling as a 400 with one of these
 # messages, which must not look like rejected credentials.
 TEMPORARY_ERROR_MESSAGES = ("TOO_MANY_ATTEMPTS_TRY_LATER", "QUOTA_EXCEEDED")
+TEMPORARY_ERROR_REASONS = ("rateLimitExceeded", "userRateLimitExceeded")
 
 _LOGGER: logging.Logger = logging.getLogger(__package__)
 
@@ -36,19 +37,25 @@ async def async_read_json(response: aiohttp.ClientResponse) -> Any:
         json = await response.json()
     except aiohttp.ContentTypeError as exception:
         raise APIError(
-            f"Unexpected non-JSON response ({response.status}) from Pod Point"
+            f"Unexpected non-JSON response ({response.status}) from Pod Point",
+            status=response.status
         ) from exception
     except ValueError as exception:
         raise APIError(
-            f"Invalid JSON in response ({response.status}) from Pod Point"
+            f"Invalid JSON in response ({response.status}) from Pod Point",
+            status=response.status
         ) from exception
     except (aiohttp.ClientError, asyncio.TimeoutError) as exception:
         raise ApiConnectionError(
-            f"Error reading response from Pod Point - {exception}"
+            f"Error reading response from Pod Point - {exception}",
+            status=response.status
         ) from exception
 
     if json is not None and not isinstance(json, dict):
-        raise APIError(f"Unexpected JSON in response ({response.status}) from Pod Point")
+        raise APIError(
+            f"Unexpected JSON in response ({response.status}) from Pod Point",
+            status=response.status
+        )
 
     return json
 
@@ -64,10 +71,15 @@ def is_temporary_error(status: int, body: Any) -> bool:
         error = body["error"]
         message = error.get("message")
         error_status = error.get("status")
-    except (ValueError, TypeError, KeyError, AttributeError):
+        reasons = [
+            item.get("reason") for item in error.get("errors") or [] if isinstance(item, dict)
+        ]
+    except (ValueError, TypeError, KeyError, AttributeError, RecursionError):
         return False
 
     if isinstance(message, str) and message.split(" ", 1)[0] in TEMPORARY_ERROR_MESSAGES:
+        return True
+    if any(reason in TEMPORARY_ERROR_REASONS for reason in reasons):
         return True
     return error_status == "RESOURCE_EXHAUSTED"
 

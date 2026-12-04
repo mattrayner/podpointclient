@@ -1094,6 +1094,7 @@ async def test_get_all_accepts_a_string_perpage(method, perpage):
 @pytest.mark.parametrize("kwargs, error", [
     ({"body": "<html>", "content_type": "text/html"}, APIError),
     ({"body": "{", "content_type": "application/json"}, APIError),
+    ({"body": "[1]", "content_type": "application/json"}, APIError),
 ])
 async def test_unreadable_response_raises_api_error(kwargs, error):
     with aioresponses() as m:
@@ -1103,8 +1104,10 @@ async def test_unreadable_response_raises_api_error(kwargs, error):
             client = PodPointClient(username="1233", password="1234", session=session)
             response = await session.get("https://example.com")
 
-            with pytest.raises(error):
+            with pytest.raises(error) as exc_info:
                 await client._handle_json_response(response=response)
+
+            assert exc_info.value.status == 200
 
 
 async def test_response_connection_lost_raises_connection_error():

@@ -117,6 +117,7 @@ async def test_auth_with_session_error(aiohttp_client):
                 await auth.async_update_access_token()
 
             assert not isinstance(exc_info.value, (AuthError, SessionError))
+            assert exc_info.value.status == 200
             assert auth.check_access_token() is False
             assert auth.user_id is None
 
@@ -214,10 +215,12 @@ async def test_auth_json_error():
         async with aiohttp.ClientSession() as session:
             auth = expired_subject(session)
 
-            with pytest.raises(AuthError) as exc_info:   
+            with pytest.raises(APIError) as exc_info:   
                 await auth.async_update_access_token()
 
-            assert "Auth Error (200) - Error processing access token response. 'id_token' not found in json." in str(exc_info.value)
+            assert "Error processing access token response (200). 'id_token' not found in json." in str(exc_info.value)
+            assert not isinstance(exc_info.value, AuthError)
+            assert exc_info.value.status == 200
 
     # INVALID EXPIRES_IN
     refresh_response = {
@@ -235,10 +238,12 @@ async def test_auth_json_error():
         async with aiohttp.ClientSession() as session:
             auth = expired_subject(session)
 
-            with pytest.raises(AuthError) as exc_info:   
+            with pytest.raises(APIError) as exc_info:   
                 await auth.async_update_access_token()
 
-            assert "Auth Error (200) - Error processing access token response. When calculating expiry date, got: invalid literal for int() with base 10: 'F14A3'." in str(exc_info.value)
+            assert "Error processing access token response (200). When calculating expiry date, got: invalid literal for int() with base 10: 'F14A3'." in str(exc_info.value)
+            assert not isinstance(exc_info.value, AuthError)
+            assert exc_info.value.status == 200
 
 
 async def test_session_401_error():
@@ -285,10 +290,12 @@ async def test_session_json_error():
         async with aiohttp.ClientSession() as session:
             auth = expired_subject(session)
 
-            with pytest.raises(SessionError) as exc_info:   
+            with pytest.raises(APIError) as exc_info:   
                 await auth.async_update_access_token()
 
-            assert "Session Error (200) - Error processing session response. Unable to find key: 'id' within json." in str(exc_info.value)
+            assert "Error processing session response (200). Unable to find key: 'id' within json." in str(exc_info.value)
+            assert not isinstance(exc_info.value, SessionError)
+            assert exc_info.value.status == 200
 
 def test_auth_no_session():
     auth = Auth(email=EMAIL, password=PASSWORD, session=False)
@@ -425,6 +432,11 @@ async def test_complete_mfa_without_refresh_token():
 
 @pytest.mark.parametrize("mock_kwargs, message", [
     ({"body": "not json"}, r"\(200\) - Invalid verification response"),
+    ({"body": "<html>", "content_type": "text/html"}, r"\(200\) - Invalid verification response"),
+    ({"status": 400, "body": "<html>", "content_type": "text/html"},
+     r"\(400\) - Invalid verification response"),
+    ({"status": 400, "payload": {"error": "INVALID_CODE"}},
+     r"\(400\) - Verification request failed"),
     ({"payload": ["not", "a", "dict"]}, r"\(200\) - Invalid verification response"),
     ({"status": 400, "payload": {"error": {"message": "OTHER"}}},
      r"\(400\) - Verification request failed"),
@@ -613,22 +625,24 @@ async def test_session_rejection_is_a_session_error_with_status():
     ({"status": 500, "payload": {"error": {"message": "OTHER"}}}, 500),
     ({"status": 400, "payload": THROTTLED}, 400),
 ])
-async def test_temporary_mfa_errors_are_not_auth_errors(mock_kwargs, status):
+async def test_temporary_mfa_errors(mock_kwargs, status):
     with aioresponses() as mock:
         mock.post(MFA_START, **mock_kwargs)
         mock.post(MFA_START, payload={"phoneResponseInfo": {"sessionInfo": "sms"}})
         mock.post(MFA_FINALIZE, **mock_kwargs)
         async with aiohttp.ClientSession() as session:
             auth = mfa_pending_subject(session)
-            with pytest.raises(ApiServerError) as start_info:
+            # Starting the challenge only raises MfaError, as callers expect
+            with pytest.raises(MfaError) as start_info:
                 await auth.async_start_mfa()
             # The challenge can still be retried
             await auth.async_start_mfa()
             with pytest.raises(ApiServerError) as complete_info:
                 await auth.async_complete_mfa("123456")
 
+    assert isinstance(start_info.value.__cause__, ApiServerError)
+    assert not isinstance(complete_info.value, AuthError)
     for exc_info in (start_info, complete_info):
-        assert not isinstance(exc_info.value, AuthError)
         assert exc_info.value.status == status
         assert "Verification request failed" in str(exc_info.value)
     # The code can be retried once the service recovers
@@ -667,6 +681,7 @@ async def test_non_json_responses_raise_library_errors(url):
                 await subject(session).async_update_access_token()
 
             assert not isinstance(exc_info.value, (AuthError, SessionError))
+            assert exc_info.value.status == 200
 
 async def test_expired_token_without_a_refresh_token_uses_the_password():
     with aioresponses() as m:
@@ -696,6 +711,7 @@ async def test_malformed_json_does_not_look_like_bad_credentials(url, body):
                 await subject(session).async_update_access_token()
 
             assert not isinstance(exc_info.value, (AuthError, SessionError))
+            assert exc_info.value.status == 200
 
 
 @pytest.mark.parametrize("failure", [aiohttp.ClientPayloadError(), asyncio.TimeoutError()])
@@ -747,3 +763,18 @@ async def test_unexpected_json_shapes_raise_api_error(url, body):
                 await subject(session).async_update_access_token()
 
             assert not isinstance(exc_info.value, (AuthError, SessionError))
+            assert exc_info.value.status == 200
+
+
+@pytest.mark.parametrize("body", ["null", "{}"])
+async def test_missing_session_carries_the_status(body):
+    with aioresponses() as m:
+        m.post(f'{GOOGLE_BASE_URL}{PASSWORD_VERIFY}', payload=AUTH_PAYLOAD)
+        m.post(f'{API_BASE_URL}{SESSIONS}', status=201, body=body, content_type="application/json")
+
+        async with aiohttp.ClientSession() as session:
+            with pytest.raises(APIError, match="No session data") as exc_info:
+                await subject(session).async_update_access_token()
+
+    assert type(exc_info.value) is APIError
+    assert exc_info.value.status == 201
