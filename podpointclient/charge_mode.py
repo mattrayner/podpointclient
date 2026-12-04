@@ -1,4 +1,4 @@
-from strenum import StrEnum
+from .helpers.enums import StrEnum
 
 class ChargeMode(StrEnum):
     """An ENUM representing the current charge mode"""

@@ -2,11 +2,10 @@
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Dict, Any, List, Union
-from enum import auto
 import json
 import logging
-from strenum import StrEnum, KebabCaseStrEnum
 
+from .helpers.enums import StrEnum
 from .helpers.functions import lazy_convert_to_datetime, lazy_iso_format_datetime
 from .schedule import Schedule, ScheduleStatus
 from .charge import Charge
@@ -27,13 +26,13 @@ class StatusName(StrEnum):
     SUSPENDED_EV   = "Charged*"
 
 
-class StatusKeyName(KebabCaseStrEnum):
+class StatusKeyName(StrEnum):
     """"An ENUM representing the status key names for a pod connector/door"""
-    AVAILABLE      = auto()
-    UNAVAILABLE    = auto()
-    CHARGING       = auto()
-    OUT_OF_SERVICE = auto()
-    SUSPENDED_EV   = auto()
+    AVAILABLE      = "available"
+    UNAVAILABLE    = "unavailable"
+    CHARGING       = "charging"
+    OUT_OF_SERVICE = "out-of-service"
+    SUSPENDED_EV   = "suspended-ev"
 
 
 @dataclass
