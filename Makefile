@@ -24,7 +24,7 @@ clean:
 	rm -rf dist/*
 
 package:
-	python3 setup.py sdist
+	python3 -m build
 
 publish: clean package
 	twine upload dist/* --verbose

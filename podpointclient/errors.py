@@ -6,6 +6,7 @@ class APIError(Exception):
 class AuthError(APIError):
     """An error relating to authentication with pod point"""
     def __init__(self, status, response):
+        self.status = status
         message = f'Auth Error ({status}) - {response}'
         super().__init__(message)
 

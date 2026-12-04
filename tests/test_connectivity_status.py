@@ -1,3 +1,4 @@
+import json
 import pytest
 from podpointclient.connectivity_status import ConnectivityStatus, Evse
 from datetime import datetime, timezone
@@ -92,3 +93,66 @@ def test_connectivity_status_properties(connectivity_state_data):
     assert cs.last_message_at == datetime(2024, 4, 5, 18, 36, 29, tzinfo=timezone.utc)
     assert cs.charging_state == "SUSPENDED_EV"
     assert cs.offering_energy is True
+
+
+def test_connectivity_status_serialisation(connectivity_state_data):
+    cs = ConnectivityStatus(connectivity_state_data)
+    evse = cs.evses[0]
+    expected_evse = connectivity_state_data["evses"][0]
+    expected_evse["connectivityState"]["lastMessageAt"] = "2024-04-05T18:36:29+00:00"
+    expected_evse["connectivityState"]["connectionStartedAt"] = "2024-04-05T18:26:26.819000+00:00"
+
+    assert cs.dict == {
+        "ppid": "PSL-266056",
+        "connected_components": ["evses"],
+        "evses": [expected_evse],
+    }
+    assert json.loads(cs.to_json()) == cs.dict
+    assert json.loads(evse.to_json()) == expected_evse
+    assert json.loads(evse.connectivity_state.to_json()) == expected_evse["connectivityState"]
+    assert json.loads(evse.energy_offer_status.to_json()) == expected_evse["energyOfferStatus"]
+
+
+@pytest.mark.parametrize("name", [
+    "connectivity_status", "last_message_at", "charging_state", "offering_energy"
+])
+def test_connectivity_status_properties_with_none_evse(name):
+    cs = ConnectivityStatus({})
+    cs.evses = [None]
+
+    assert getattr(cs, name) is None
+
+
+@pytest.mark.parametrize("name, attribute", [
+    ("connectivity_status", "connectivity_state"),
+    ("last_message_at", "connectivity_state"),
+    ("offering_energy", "energy_offer_status"),
+])
+def test_connectivity_status_properties_with_missing_component(
+    connectivity_state_data, name, attribute
+):
+    cs = ConnectivityStatus(connectivity_state_data)
+    setattr(cs.evses[0], attribute, None)
+
+    assert getattr(cs, name) is None
+
+
+def test_charging_state_with_none_connector(connectivity_state_data):
+    cs = ConnectivityStatus(connectivity_state_data)
+    cs.evses[0].connectors = [None]
+
+    assert cs.charging_state is None
+
+
+def test_connectivity_status_without_evses():
+    assert ConnectivityStatus({}).connectivity_status is None
+
+
+def test_charging_state_without_connectors():
+    assert ConnectivityStatus({"evses": [{}]}).charging_state is None
+
+
+def test_connector_to_json(connectivity_state_data):
+    connector = ConnectivityStatus(connectivity_state_data).evses[0].connectors[0]
+
+    assert json.loads(connector.to_json()) == connector.dict

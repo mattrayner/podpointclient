@@ -34,6 +34,7 @@ class Auth():
         self.access_token: str = None
         self.refresh_token: str = refresh_token
         self._on_refresh_token = on_refresh_token
+        self._reported_refresh_token: str = refresh_token
         self._token_lock = asyncio.Lock()
         self._mfa_pending_credential = None
         self._mfa_enrollment_id = None
@@ -76,9 +77,17 @@ class Auth():
     async def _async_update_session(self) -> bool:
         try:
             _LOGGER.debug('Updating access token')
-            access_token_updated: bool = await self.__update_access_token(
-                refresh=bool(self.refresh_token) or self.access_token_expired()
-            )
+            refresh = bool(self.refresh_token) or self.access_token_expired()
+            try:
+                access_token_updated: bool = await self.__update_access_token(refresh=refresh)
+            except AuthError as exception:
+                # A rejected refresh token (revoked or expired) will never work
+                # again, so sign in with the password instead.
+                if not (refresh and self.password and getattr(exception, "status", None) == 400):
+                    raise
+                _LOGGER.debug("Refresh token rejected, signing in with password")
+                self.refresh_token = None
+                access_token_updated = await self.__update_access_token(refresh=False)
 
             _LOGGER.debug(
                 "Updated access token. New expiration: %s",
@@ -92,6 +101,7 @@ class Auth():
                 session=self._session,
                 http_debug=self._http_debug
             )
+            self._report_refresh_token()
             session_created = await self.session.create()
 
             if session_created is False:
@@ -155,10 +165,7 @@ class Auth():
                 seconds=int(json[expires_in_response]) - 10
             )
             self.access_token = access_token
-            if refresh_token != self.refresh_token:
-                self.refresh_token = refresh_token
-                if self._on_refresh_token is not None:
-                    self._on_refresh_token(refresh_token)
+            self.refresh_token = refresh_token
             self.access_token_expiry = expiry
             return_value = True
 
@@ -181,6 +188,16 @@ When calculating expiry date, got: {exception}."
             raise exception
 
         return return_value
+
+    def _report_refresh_token(self) -> None:
+        """Tell the caller about a refresh token it has not seen yet"""
+        if self._on_refresh_token is None or self.refresh_token == self._reported_refresh_token:
+            return
+        try:
+            self._on_refresh_token(self.refresh_token)
+            self._reported_refresh_token = self.refresh_token
+        except Exception:  # pylint: disable=broad-except
+            _LOGGER.exception("on_refresh_token callback failed")
 
     def _prepare_mfa(self, response: dict) -> None:
         self._mfa_pending_credential = None

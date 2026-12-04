@@ -1,5 +1,6 @@
 """Charge Override class, represents a 'Charge Override' from the podpoint apis"""
 
+import json
 from datetime import datetime, timedelta
 from typing import Dict, Any, List
 from dataclasses import dataclass, field
