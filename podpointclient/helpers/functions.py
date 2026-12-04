@@ -33,7 +33,7 @@ async def async_read_json(response: aiohttp.ClientResponse) -> Any:
     except aiohttp.ContentTypeError as exception:
         raise APIError(
             f"Unexpected non-JSON response ({response.status}) from Pod Point"
-        ) from exception
+        ) from None  # the aiohttp error holds the request URL
     except ValueError as exception:
         raise APIError(
             f"Invalid JSON in response ({response.status}) from Pod Point"
@@ -41,7 +41,7 @@ async def async_read_json(response: aiohttp.ClientResponse) -> Any:
     except (aiohttp.ClientError, asyncio.TimeoutError) as exception:
         raise ApiConnectionError(
             f"Error reading response from Pod Point - {redact_text(exception)}"
-        ) from exception
+        ) from None
 
     if json is not None and not isinstance(json, dict):
         raise APIError(f"Unexpected JSON in response ({response.status}) from Pod Point")

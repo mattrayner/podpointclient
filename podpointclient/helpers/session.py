@@ -33,7 +33,7 @@ class Session:
         return_value = False
 
         try:
-            wrapper = APIWrapper(session=self._session)
+            wrapper = APIWrapper(session=self._session, http_debug=self._http_debug)
             response = await wrapper.post(
                 url=f"{API_BASE_URL}{SESSIONS}",
                 body={"email": self.email, "password": self.password},

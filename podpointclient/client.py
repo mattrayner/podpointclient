@@ -57,7 +57,7 @@ class PodPointClient:
             refresh_token=refresh_token,
             on_refresh_token=on_refresh_token,
         )
-        self.api_wrapper = APIWrapper(session=self._session)
+        self.api_wrapper = APIWrapper(session=self._session, http_debug=self._http_debug)
         self.include_timestamp = include_timestamp
 
     async def async_close(self) -> None:

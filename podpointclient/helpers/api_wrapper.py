@@ -8,7 +8,7 @@ import aiohttp
 import async_timeout
 
 from ..errors import APIError, AuthError, SessionError, ApiConnectionError
-from .redact import redact_body, redact_text
+from .redact import debug_error_body, redact_body, redact_text
 
 TIMEOUT=10
 HEADERS = {"Content-type": "application/json; charset=UTF-8"}
@@ -18,8 +18,14 @@ _LOGGER: logging.Logger = logging.getLogger(__package__)
 
 class APIWrapper:
     """Wrapper around calls to the pod point API"""
-    def __init__(self, session: aiohttp.ClientSession, timeout: int = TIMEOUT) -> None:
+    def __init__(
+        self,
+        session: aiohttp.ClientSession,
+        timeout: int = TIMEOUT,
+        http_debug: bool = False
+    ) -> None:
         self._timeout: int = timeout
+        self._http_debug: bool = http_debug
         self._session: aiohttp.ClientSession = session
 
     async def get(
@@ -166,7 +172,8 @@ Received a None response when querying."
 
         except asyncio.TimeoutError as exception:
             message = redact_text(f"Timeout error fetching information from {url} - {exception}")
-            raise ApiConnectionError(message) from exception
+            # aiohttp errors can hold the request URL, so are not chained
+            raise ApiConnectionError(message) from None
 
         except (KeyError, TypeError) as exception:
             _LOGGER.error(
@@ -178,7 +185,8 @@ Received a None response when querying."
 
         except (aiohttp.ClientError, gaierror) as exception:
             message = redact_text(f"Error connecting to Pod Point ({url}) - {exception}")
-            raise ApiConnectionError(message) from exception
+            _LOGGER.debug("Connection error type: %s", type(exception).__name__)
+            raise ApiConnectionError(message) from None
 
         except (AuthError, SessionError) as exception:
             _LOGGER.error(
@@ -193,6 +201,10 @@ Received a None response when querying."
 
     async def __handle_response_error(self, response: aiohttp.ClientResponse, exception_class):
         status = response.status
+        content_type = getattr(response, "content_type", None)
         response = await response.text()
+
+        if self._http_debug:
+            _LOGGER.debug(debug_error_body(response, content_type))
 
         raise exception_class(status, redact_body(response))

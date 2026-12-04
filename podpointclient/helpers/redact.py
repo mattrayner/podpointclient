@@ -5,51 +5,93 @@ from typing import Any
 
 REDACTED = "**REDACTED**"
 
-# Compared with keys lower cased and without underscores or hyphens
+# Compared with keys lower cased and without punctuation. Keys ending in 'token',
+# 'secret', 'password' or 'cookie' are also sensitive
 SENSITIVE_KEYS = {
-    "email", "name", "firstname", "lastname", "fullname", "displayname",
-    "phone", "phonenumber", "phoneinfo", "mobile",
-    "billingaddress", "address", "address1", "address2", "town", "postcode", "businessname",
-    "location", "lat", "lng", "latitude", "longitude", "description",
-    "password", "authorization", "sessionid", "sessioninfo",
+    "email", "emailaddress", "name", "firstname", "lastname", "fullname", "displayname",
+    "surname", "forename", "givenname", "familyname", "dob", "dateofbirth",
+    "phone", "phonenumber", "phoneinfo", "mobile", "mobilenumber",
+    "billingaddress", "address", "address1", "address2", "address3",
+    "addressline1", "addressline2", "addressline3", "line1", "line2", "line3",
+    "street", "town", "city", "county", "postcode", "postalcode", "zip", "zipcode",
+    "businessname", "location", "lat", "lng", "latitude", "longitude", "description",
+    "authorization", "apikey", "key", "sessionid", "sessioninfo",
     "mfapendingcredential", "mfaenrollmentid",
     "userid", "uid", "uuid", "localid", "ppid", "serialnumber",
+    "registration", "registrationnumber", "vehicleregistration", "vin",
 }
+
+SENSITIVE_SUFFIXES = ("token", "secret", "password", "cookie")
 
 # Objects whose own 'id' identifies the user or their session
 SENSITIVE_ID_PARENTS = {"users", "sessions"}
 
+# Objects whose name and description are catalogue or error text, not personal data
+PUBLIC_NAME_PARENTS = {"model", "status", "statuses", "make", "socket", "error", "errors"}
+
+# How much of a non-JSON error body to show when debugging
+SNIPPET_LENGTH = 200
+
+# These must stay linear, as bodies can be large: each may only start matching at
+# the beginning of a run of characters, or must consume the whole run
 TEXT_PATTERNS = [
     # Query strings can hold keys and tokens
-    (re.compile(r"(https?://[^\s?'\"]+)\?[^\s'\")]*"), r"\1"),
+    (re.compile(r"(https?://[^\s?'\")]+)(?:\?[^\s'\")]*)?"), r"\1"),
+    # Form encoded values
+    (
+        re.compile(
+            r"((?:refresh_token|access_token|id_token|client_secret|password|key)=)[^&\s'\"]+",
+            re.IGNORECASE
+        ),
+        rf"\1{REDACTED}"
+    ),
     # User ids and PPIDs in URL paths
     (re.compile(r"(/(?:users|chargers)/)[^/\s?'\"]+"), rf"\1{REDACTED}"),
-    (re.compile(r"[\w.+-]+(?:@|%40)[\w-]+(?:\.[\w-]+)+"), REDACTED),
-    (re.compile(r"Bearer\s+[\w.~+/=-]+"), f"Bearer {REDACTED}"),
+    (
+        re.compile(r"(?<![\w.+%-])[\w.+%-]+(?:@|%40)[\w-]{1,63}(?:\.[\w-]{1,63}){1,8}"),
+        REDACTED
+    ),
+    (re.compile(r"Bearer(?:\s|%20|\+)+[\w.~+/=%-]+"), f"Bearer {REDACTED}"),
     # JSON web tokens
-    (re.compile(r"eyJ[\w-]+\.[\w-]+\.[\w-]*"), REDACTED),
+    (re.compile(r"(?<![\w-])eyJ[\w-]+\.[\w-]+\.[\w-]*"), REDACTED),
     (re.compile(r"PSL-\d+"), REDACTED),
 ]
 
 def redact(data: Any, parent: str = None) -> Any:
-    """Return a redacted copy of decoded JSON, leaving the original untouched"""
+    """Return a redacted copy of decoded JSON, leaving the original untouched.
+
+    This never raises, as it is used while logging."""
+    try:
+        return _redact(data, parent)
+    except Exception:  # pylint: disable=broad-except
+        return REDACTED
+
+def _redact(data: Any, parent: str) -> Any:
     if isinstance(data, dict):
         result = {}
         for key, value in data.items():
-            normalised = re.sub(r"[_-]", "", str(key).lower())
+            normalised = re.sub(r"[^a-z0-9]", "", str(key).lower())
             sensitive = (
                 normalised in SENSITIVE_KEYS
-                or normalised.endswith("token")
+                or normalised.endswith(SENSITIVE_SUFFIXES)
                 or (normalised == "id" and parent in SENSITIVE_ID_PARENTS)
             )
+            if (
+                normalised in ("name", "description")
+                and parent in PUBLIC_NAME_PARENTS
+                and isinstance(value, str)
+            ):
+                sensitive = False
+
+            safe_key = redact_text(key) if isinstance(key, str) else key
             if sensitive and value not in (None, ""):
-                result[key] = REDACTED
+                result[safe_key] = REDACTED
             else:
-                result[key] = redact(value, normalised)
+                result[safe_key] = _redact(value, normalised)
         return result
 
     if isinstance(data, list):
-        return [redact(item, parent) for item in data]
+        return [_redact(item, parent) for item in data]
 
     if isinstance(data, str):
         return redact_text(data)
@@ -58,10 +100,13 @@ def redact(data: Any, parent: str = None) -> Any:
 
 def redact_text(text: Any) -> str:
     """Redact recognisable secrets and identifiers from free text, such as a URL"""
-    text = str(text)
-    for pattern, replacement in TEXT_PATTERNS:
-        text = pattern.sub(replacement, text)
-    return text
+    try:
+        text = str(text)
+        for pattern, replacement in TEXT_PATTERNS:
+            text = pattern.sub(replacement, text)
+        return text
+    except Exception:  # pylint: disable=broad-except
+        return REDACTED
 
 def redact_body(body: str) -> str:
     """Redact a response body. Anything other than a JSON object or list is
@@ -72,8 +117,23 @@ def redact_body(body: str) -> str:
     try:
         data = json.loads(body)
         if isinstance(data, (dict, list)):
-            return json.dumps(redact(data))
-    except (ValueError, RecursionError):
+            # The top level of an error response describes the error
+            return json.dumps(redact(data, "error"))
+    except Exception:  # pylint: disable=broad-except
         pass
 
     return f"<non-JSON body omitted, {len(body)} characters>"
+
+def debug_error_body(body: str, content_type: str = None) -> str:
+    """An error body for debug logs, including the start of a non-JSON one"""
+    redacted = redact_body(body)
+    if not redacted.startswith("<non-JSON"):
+        return redacted
+
+    # Broken JSON cannot be redacted by key, so don't show any of it
+    if body.lstrip().startswith(("{", "[", '"')):
+        snippet = redacted
+    else:
+        snippet = redact_text(body)[:SNIPPET_LENGTH]
+
+    return f"Non-JSON error body ({redact_text(content_type)}): {snippet}"

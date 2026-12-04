@@ -469,7 +469,7 @@ async def test_error_response_body_logged_with_http_debug(caplog):
                 with pytest.raises(AuthError, match=r"\(201\) - <non-JSON body omitted"):
                     await auth.async_update_access_token()
 
-            assert "<non-JSON body omitted, 10 characters>" in caplog.messages
+            assert "Non-JSON error body (application/json): debug body" in caplog.messages
 
 
 def _token(refresh_token):

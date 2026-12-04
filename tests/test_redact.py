@@ -1,6 +1,8 @@
 import copy
 import json
 import logging
+import time
+import traceback
 
 import aiohttp
 import pytest
@@ -9,14 +11,19 @@ from aioresponses import aioresponses
 from podpointclient.client import PodPointClient
 from podpointclient.endpoints import API_BASE_URL, SESSIONS
 from podpointclient.errors import APIError, SessionError
-from podpointclient.helpers.redact import REDACTED, redact, redact_body, redact_text
+from podpointclient.helpers.api_wrapper import APIWrapper
+from podpointclient.helpers.functions import async_read_json
+from podpointclient.helpers.redact import (
+    REDACTED, debug_error_body, redact, redact_body, redact_text,
+)
 from podpointclient.helpers.session import Session
 
 SENSITIVE_KEYS = [
     "email", "first_name", "last_name", "name", "phone", "mobile", "billing_address",
     "postcode", "business_name", "lat", "lng", "location", "idToken", "id_token",
     "access_token", "refreshToken", "password", "session_id", "user_id", "uid",
-    "ppid", "serial_number",
+    "ppid", "serial_number", "emailAddress", "surname", "address_line_1", "city", "county",
+    "dob", "client_secret", "secret", "apiKey", "Set-Cookie", "registration", "vin",
 ]
 SECRET = "s3cret-value"
 
@@ -113,3 +120,124 @@ async def test_schedule_warning_is_redacted(caplog):
 
     assert REDACTED in caplog.text
     assert SECRET not in caplog.text
+
+
+@pytest.mark.parametrize("text", [
+    "a" * 200_000,
+    "a." * 100_000,
+    "eyJ" * 70_000,
+    "a%40" * 50_000,
+    "a@" + "b." * 100_000,
+    "http://" * 30_000,
+    "Bearer+" * 30_000,
+    "key=" * 50_000,
+])
+def test_redaction_of_large_text_is_quick(text):
+    start = time.perf_counter()
+    redact_text(text)
+
+    assert time.perf_counter() - start < 1
+
+
+@pytest.mark.parametrize("text", [
+    f"refresh_token={SECRET}&a=1",
+    f"access_token={SECRET}",
+    f"id_token={SECRET}",
+    f"key={SECRET}",
+    f"Bearer%20{SECRET}",
+    f"to={SECRET}%40example.com",
+])
+def test_redact_encoded_text(text):
+    assert SECRET not in redact_text(text)
+
+
+def test_dict_keys_are_redacted():
+    assert redact({"a@example.com": 1}) == {REDACTED: 1}
+
+
+def test_public_names_are_kept():
+    data = {
+        "pods": [{
+            "name": SECRET,
+            "model": {"name": "model-name"},
+            "statuses": [{"name": "status-name"}],
+            "unit_connectors": [{"connector": {"socket": {"description": "socket-text"}}}],
+        }],
+        "vehicle": {"make": {"name": "make-name"}},
+        "users": {"name": SECRET},
+        "account": {"description": SECRET},
+    }
+    result = json.dumps(redact(data))
+
+    for kept in ["model-name", "status-name", "socket-text", "make-name"]:
+        assert kept in result
+    assert SECRET not in result
+
+    error = redact_body(json.dumps({"error": {"name": "n", "description": "d", "reason": "r"}}))
+    assert json.loads(error) == {"error": {"name": "n", "description": "d", "reason": "r"}}
+
+
+def test_redaction_never_raises():
+    class Unprintable:
+        def __str__(self):
+            raise RuntimeError(SECRET)
+
+    deep = []
+    for _ in range(100_000):
+        deep = [deep]
+
+    assert redact(deep) == REDACTED
+    assert redact_text(Unprintable()) == REDACTED
+    assert redact({Unprintable(): 1}) == REDACTED
+    assert redact_body("[" * 100_000).startswith("<non-JSON")
+
+
+def test_debug_error_body():
+    result = debug_error_body("Oops a@example.com " + "x" * 500, "text/html")
+
+    assert result.startswith("Non-JSON error body (text/html): Oops " + REDACTED)
+    assert len(result) < 250
+    assert SECRET not in debug_error_body('{"email": "' + SECRET, "application/json")
+
+
+@pytest.mark.parametrize("http_debug", [True, False])
+async def test_non_json_error_body_only_logged_with_http_debug(caplog, http_debug):
+    url = "https://example.com/test"
+    with aioresponses() as m, caplog.at_level(logging.DEBUG):
+        m.get(url, status=500, body="Gateway broke", content_type="text/html")
+        async with aiohttp.ClientSession() as http:
+            with pytest.raises(APIError) as exc_info:
+                await APIWrapper(http, http_debug=http_debug).get(url, headers={})
+
+    assert "Gateway broke" not in str(exc_info.value)
+    assert ("Non-JSON error body (text/html): Gateway broke" in caplog.text) is http_debug
+
+
+@pytest.mark.parametrize("error", [
+    aiohttp.ClientConnectionError("https://example.com/users/987654"),
+    aiohttp.ServerTimeoutError("https://example.com/users/987654"),
+])
+async def test_connection_errors_do_not_chain_urls(error):
+    url = "https://example.com/users/987654"
+    with aioresponses() as m:
+        m.get(url, exception=error)
+        async with aiohttp.ClientSession() as http:
+            with pytest.raises(APIError) as exc_info:
+                await APIWrapper(http).get(url, headers={})
+
+    assert "987654" not in "".join(traceback.format_exception(
+        type(exc_info.value), exc_info.value, exc_info.value.__traceback__
+    ))
+
+
+async def test_non_json_response_does_not_chain_url():
+    url = "https://example.com/users/987654"
+    with aioresponses() as m:
+        m.get(url, body="<html>", content_type="text/html")
+        async with aiohttp.ClientSession() as http:
+            response = await http.get(url)
+            with pytest.raises(APIError) as exc_info:
+                await async_read_json(response)
+
+    assert exc_info.value.__cause__ is None
+    assert exc_info.value.__suppress_context__
