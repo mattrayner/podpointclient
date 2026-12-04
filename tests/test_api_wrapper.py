@@ -72,7 +72,7 @@ async def test_401(aiohttp_client):
       with pytest.raises(APIError) as exc_info:   
         await wrapper.get("https://google.com/api/v1/test", headers={}, params={"foo": "bar"})
 
-      assert "(401, 'AuthError')" in str(exc_info.value)
+      assert "(401, '<non-JSON body omitted, 9 characters>')" in str(exc_info.value)
 
 @pytest.mark.asyncio     
 async def test_connection_errors(aiohttp_client):

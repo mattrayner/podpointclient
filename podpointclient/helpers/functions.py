@@ -8,6 +8,7 @@ import re
 import aiohttp
 
 from ..errors import APIError, ApiConnectionError
+from .redact import redact_text
 
 
 TIMEOUT=10
@@ -39,7 +40,7 @@ async def async_read_json(response: aiohttp.ClientResponse) -> Any:
         ) from exception
     except (aiohttp.ClientError, asyncio.TimeoutError) as exception:
         raise ApiConnectionError(
-            f"Error reading response from Pod Point - {exception}"
+            f"Error reading response from Pod Point - {redact_text(exception)}"
         ) from exception
 
     if json is not None and not isinstance(json, dict):
@@ -69,7 +70,11 @@ def lazy_convert_to_datetime(date_string: str) -> datetime:
     try:
         date_time = datetime.fromisoformat(date_string)
     except ValueError as error:
-        _LOGGER.warning("Tried to convert '%s' to datetime but got: %s", date_string, error)
+        _LOGGER.warning(
+            "Tried to convert '%s' to datetime but got: %s",
+            redact_text(date_string),
+            redact_text(error)
+        )
 
     return date_time
 

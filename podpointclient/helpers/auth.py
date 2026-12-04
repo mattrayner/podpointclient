@@ -15,6 +15,7 @@ from ..endpoints import (
 )
 from .functions import HEADERS, async_read_json
 from .api_wrapper import APIWrapper
+from .redact import redact_body
 
 _LOGGER: logging.Logger = logging.getLogger(__package__)
 
@@ -278,7 +279,7 @@ When calculating expiry date, got: {exception}."
 
     async def __handle_response_error(self, response, error_class):
         status = response.status
-        response = await response.text()
+        response = redact_body(await response.text())
 
         if self._http_debug:
             _LOGGER.debug(response)

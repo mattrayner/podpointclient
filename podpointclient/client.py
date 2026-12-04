@@ -9,6 +9,7 @@ from .endpoints import API_BASE_URL, CHARGE_SCHEDULES, PODS, UNITS, USERS, CHARG
 from .helpers.auth import Auth
 from .helpers.functions import async_read_json, auth_headers
 from .helpers.api_wrapper import APIWrapper
+from .helpers.redact import redact, redact_body
 from .factories import PodFactory, ScheduleFactory, ChargeFactory, FirmwareFactory, UserFactory, ChargeOverrideFactory, ConnectivityStatusFactory
 from .pod import Pod, Firmware
 from .charge import Charge
@@ -165,7 +166,7 @@ class PodPointClient:
         _LOGGER.warning(
             "Expected to recieve 201 status code when creating schedules. Got (%s) - %s",
             response.status,
-            text
+            redact_body(text)
         )
         return False
 
@@ -437,6 +438,6 @@ class PodPointClient:
         json = await async_read_json(response)
 
         if self._http_debug:
-            _LOGGER.debug(json)
+            _LOGGER.debug(redact(json))
 
         return json

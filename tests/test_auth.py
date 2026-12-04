@@ -196,7 +196,7 @@ async def test_auth_401_error():
             with pytest.raises(AuthError) as exc_info:   
                 await auth.async_update_access_token()
 
-            assert "Auth Error (401) - foo error" in str(exc_info.value)
+            assert "Auth Error (401) - <non-JSON body omitted, 9 characters>" in str(exc_info.value)
 
 async def test_auth_json_error():
     # MISSING id_token ELEMENT
@@ -261,7 +261,7 @@ async def test_session_401_error():
             with pytest.raises(SessionError) as exc_info:   
                 await auth.async_update_access_token()
 
-            assert "Session Error (401) - bar error" in str(exc_info.value)
+            assert "Session Error (401) - <non-JSON body omitted, 9 characters>" in str(exc_info.value)
 
 async def test_session_json_error():
     refresh_response = {
@@ -466,10 +466,10 @@ async def test_error_response_body_logged_with_http_debug(caplog):
             auth = Auth(EMAIL, PASSWORD, session, http_debug=True)
 
             with caplog.at_level(logging.DEBUG):
-                with pytest.raises(AuthError, match=r"\(201\) - debug body"):
+                with pytest.raises(AuthError, match=r"\(201\) - <non-JSON body omitted"):
                     await auth.async_update_access_token()
 
-            assert "debug body" in caplog.messages
+            assert "<non-JSON body omitted, 10 characters>" in caplog.messages
 
 
 def _token(refresh_token):

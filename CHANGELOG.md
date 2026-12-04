@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+* Redact personal data and secrets from logs and error messages. Non-JSON error bodies are no longer included
 * Add `PodPointClient.async_close` and `async with` support, closing only a session the client created
 * A session response with no session data now raises `APIError` instead of returning `False`
 * Add `SessionError.status`

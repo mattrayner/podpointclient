@@ -6,6 +6,7 @@ from .functions import async_read_json, auth_headers
 from ..errors import APIError, SessionError
 from ..endpoints import API_BASE_URL, SESSIONS
 from .api_wrapper import APIWrapper
+from .redact import redact
 
 _LOGGER: logging.Logger = logging.getLogger(__package__)
 
@@ -43,7 +44,7 @@ class Session:
             json = await async_read_json(response)
 
             if self._http_debug:
-                _LOGGER.debug(json)
+                _LOGGER.debug(redact(json))
 
             if json and json.get('sessions', None):
                 self.user_id = json['sessions']['user_id']

@@ -8,6 +8,7 @@ import aiohttp
 import async_timeout
 
 from ..errors import APIError, AuthError, SessionError, ApiConnectionError
+from .redact import redact_body, redact_text
 
 TIMEOUT=10
 HEADERS = {"Content-type": "application/json; charset=UTF-8"}
@@ -109,7 +110,7 @@ class APIWrapper:
         try:
             async with async_timeout.timeout(self._timeout):
                 start_time = time.time()
-                _LOGGER.debug("%s %s", method.upper(), url.split("?", 1)[0])
+                _LOGGER.debug("%s %s", method.upper(), redact_text(url))
 
                 response = None
 
@@ -164,19 +165,19 @@ Received a None response when querying."
                 return response
 
         except asyncio.TimeoutError as exception:
-            message = f"Timeout error fetching information from {url} - {exception}"
+            message = redact_text(f"Timeout error fetching information from {url} - {exception}")
             raise ApiConnectionError(message) from exception
 
         except (KeyError, TypeError) as exception:
             _LOGGER.error(
                 "Error parsing information from %s - %s",
-                url,
-                exception,
+                redact_text(url),
+                redact_text(exception),
             )
             raise exception
 
         except (aiohttp.ClientError, gaierror) as exception:
-            message = f"Error connecting to Pod Point ({url}) - {exception}"
+            message = redact_text(f"Error connecting to Pod Point ({url}) - {exception}")
             raise ApiConnectionError(message) from exception
 
         except (AuthError, SessionError) as exception:
@@ -194,4 +195,4 @@ Received a None response when querying."
         status = response.status
         response = await response.text()
 
-        raise exception_class(status, response)
+        raise exception_class(status, redact_body(response))
