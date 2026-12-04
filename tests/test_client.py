@@ -1,4 +1,5 @@
-from unittest.mock import AsyncMock, patch
+import asyncio
+from unittest.mock import AsyncMock, Mock, patch
 from podpointclient.errors import APIError, ApiConnectionError
 import subprocess
 import sys
@@ -1113,3 +1114,16 @@ async def test_set_charge_mode_manual_with_an_empty_response_is_false():
         with patch.object(client.auth, "async_update_access_token", AsyncMock()):
             with patch.object(client, "_async_set_charge_mode", AsyncMock(return_value=None)):
                 assert await client.async_set_charge_mode_manual(pod=Pod(data={})) is False
+
+
+@pytest.mark.parametrize("failure", [aiohttp.ClientPayloadError(), asyncio.TimeoutError()])
+async def test_set_schedule_with_an_unreadable_non_201_body_returns_false(failure):
+    response = AsyncMock(status=200)
+    response.text.side_effect = failure
+
+    async with aiohttp.ClientSession() as session:
+        client = PodPointClient(username="user", password="password", session=session)
+        with patch.object(client.auth, "async_update_access_token"), \
+                patch.object(client.api_wrapper, "put", return_value=response), \
+                patch.object(client, "_schedule_data", return_value={}):
+            assert await client.async_set_schedule(True, Mock(unit_id=1)) is False

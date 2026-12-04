@@ -106,7 +106,11 @@ class APIWrapper:
             params = {}
 
         try:
-            timeout = aiohttp.ClientTimeout(total=self._timeout)
+            # As before, a timeout of zero or less fails without making a request
+            if self._timeout is not None and self._timeout <= 0:
+                raise asyncio.TimeoutError()
+
+            timeout = self.__request_timeout()
             start_time = time.time()
             _LOGGER.debug("%s %s", method.upper(), url.split("?", 1)[0])
 
@@ -169,7 +173,9 @@ Received a None response when querying."
 
             # Read the body here, so that a timeout or dropped connection while
             # receiving it is handled below. aiohttp caches it for the caller.
-            await response.read()
+            # Not for writes: the API has already accepted them.
+            if method == "get":
+                await response.read()
 
             return response
 
@@ -199,6 +205,20 @@ Received a None response when querying."
         except Exception as exception:  # pylint: disable=broad-except
             _LOGGER.error("Something really wrong happened")
             raise exception
+
+    def __request_timeout(self) -> aiohttp.ClientTimeout:
+        """Our total timeout, keeping any tighter settings of the session."""
+        session_timeout = getattr(self._session, "timeout", None)
+        if not isinstance(session_timeout, aiohttp.ClientTimeout):
+            return aiohttp.ClientTimeout(total=self._timeout)
+
+        totals = [value for value in (self._timeout, session_timeout.total) if value]
+        return aiohttp.ClientTimeout(
+            total=min(totals, default=None),
+            connect=session_timeout.connect,
+            sock_connect=session_timeout.sock_connect,
+            sock_read=session_timeout.sock_read
+        )
 
     async def __handle_response_error(self, response: aiohttp.ClientResponse, exception_class):
         status = response.status
