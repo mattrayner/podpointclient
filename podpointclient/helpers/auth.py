@@ -17,6 +17,7 @@ from ..endpoints import (
 )
 from .functions import HEADERS, async_read_json, is_temporary_error
 from .api_wrapper import APIWrapper
+from .redact import debug_error_body, redact_body
 
 _LOGGER: logging.Logger = logging.getLogger(__package__)
 
@@ -139,7 +140,7 @@ class Auth():
         expires_in_response = 'expiresIn'
 
         try:
-            wrapper = APIWrapper(session=self._session)
+            wrapper = APIWrapper(session=self._session, http_debug=self._http_debug)
 
             if refresh:
                 _LOGGER.debug('Refreshing access token')
@@ -297,9 +298,9 @@ When calculating expiry date, got: {exception}.",
 
     async def __handle_response_error(self, response, error_class):
         status = response.status
-        response = await response.text()
+        body = await response.text()
 
         if self._http_debug:
-            _LOGGER.debug(response)
+            _LOGGER.debug(debug_error_body(body, getattr(response, "content_type", None)))
 
-        raise error_class(status, response)
+        raise error_class(status, redact_body(body))

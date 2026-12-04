@@ -197,7 +197,7 @@ async def test_auth_401_error():
             with pytest.raises(AuthError) as exc_info:   
                 await auth.async_update_access_token()
 
-            assert "Auth Error (401) - foo error" in str(exc_info.value)
+            assert "Auth Error (401) - <non-JSON body omitted, 9 characters>" in str(exc_info.value)
 
 async def test_auth_json_error():
     # MISSING id_token ELEMENT
@@ -266,7 +266,7 @@ async def test_session_401_error():
             with pytest.raises(SessionError) as exc_info:   
                 await auth.async_update_access_token()
 
-            assert "Session Error (401) - bar error" in str(exc_info.value)
+            assert "Session Error (401) - <non-JSON body omitted, 9 characters>" in str(exc_info.value)
 
 async def test_session_json_error():
     refresh_response = {
@@ -478,10 +478,10 @@ async def test_error_response_body_logged_with_http_debug(caplog):
             auth = Auth(EMAIL, PASSWORD, session, http_debug=True)
 
             with caplog.at_level(logging.DEBUG):
-                with pytest.raises(AuthError, match=r"\(201\) - debug body"):
+                with pytest.raises(AuthError, match=r"\(201\) - <non-JSON body omitted"):
                     await auth.async_update_access_token()
 
-            assert "debug body" in caplog.messages
+            assert "Non-JSON error body (application/json): debug body" in caplog.messages
 
 
 def _token(refresh_token):
@@ -600,7 +600,7 @@ async def test_temporary_session_errors_are_not_session_errors(status):
         mock.post(f"{API_BASE_URL}{SESSIONS}", status=status, body="busy")
         async with aiohttp.ClientSession() as session:
             auth = subject(session)
-            with pytest.raises(ApiServerError, match=rf"Server Error \({status}\) - busy") as exc_info:
+            with pytest.raises(ApiServerError, match=rf"Server Error \({status}\) - <non-JSON body omitted") as exc_info:
                 await auth.async_update_access_token()
             assert auth.check_access_token() is False
 

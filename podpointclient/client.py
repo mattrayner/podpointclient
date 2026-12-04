@@ -10,6 +10,7 @@ from .endpoints import API_BASE_URL, CHARGE_SCHEDULES, PODS, UNITS, USERS, CHARG
 from .helpers.auth import Auth
 from .helpers.functions import async_read_json, auth_headers
 from .helpers.api_wrapper import APIWrapper
+from .helpers.redact import redact, redact_body, redact_text
 from .factories import PodFactory, ScheduleFactory, ChargeFactory, FirmwareFactory, UserFactory, ChargeOverrideFactory, ConnectivityStatusFactory
 from .pod import Pod, Firmware
 from .charge import Charge
@@ -57,7 +58,7 @@ class PodPointClient:
             refresh_token=refresh_token,
             on_refresh_token=on_refresh_token,
         )
-        self.api_wrapper = APIWrapper(session=self._session)
+        self.api_wrapper = APIWrapper(session=self._session, http_debug=self._http_debug)
         self.include_timestamp = include_timestamp
 
     async def async_close(self) -> None:
@@ -163,9 +164,9 @@ class PodPointClient:
             return True
 
         try:
-            text = await response.text()
+            text = redact_body(await response.text())
         except (aiohttp.ClientError, asyncio.TimeoutError) as exception:
-            text = f"(unreadable body: {exception!r})"
+            text = f"(unreadable body: {redact_text(repr(exception))})"
         _LOGGER.warning(
             "Expected to recieve 201 status code when creating schedules. Got (%s) - %s",
             response.status,
@@ -441,6 +442,6 @@ class PodPointClient:
         json = await async_read_json(response)
 
         if self._http_debug:
-            _LOGGER.debug(json)
+            _LOGGER.debug(redact(json))
 
         return json

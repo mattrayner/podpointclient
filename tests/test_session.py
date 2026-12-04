@@ -44,7 +44,7 @@ async def test_session_401_error():
             with pytest.raises(SessionError) as exc_info:   
                 await session.create()
 
-            assert "Session Error (401) - bar error" in str(exc_info.value)
+            assert "Session Error (401) - <non-JSON body omitted, 9 characters>" in str(exc_info.value)
 
 async def test_session_json_error():
     session_response = {

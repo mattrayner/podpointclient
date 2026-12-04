@@ -75,7 +75,7 @@ async def test_401(aiohttp_client):
       with pytest.raises(APIError) as exc_info:   
         await wrapper.get("https://google.com/api/v1/test", headers={}, params={"foo": "bar"})
 
-      assert "(401, 'AuthError')" in str(exc_info.value)
+      assert "(401, '<non-JSON body omitted, 9 characters>')" in str(exc_info.value)
       assert 401 == exc_info.value.status
 
 @pytest.mark.asyncio
@@ -88,7 +88,7 @@ async def test_temporary_errors(status, exception_class):
     async with aiohttp.ClientSession() as session:
       wrapper = APIWrapper(session)
 
-      with pytest.raises(ApiServerError, match=rf"Server Error \({status}\) - busy") as exc_info:
+      with pytest.raises(ApiServerError, match=rf"Server Error \({status}\) - <non-JSON body omitted") as exc_info:
         await wrapper.get("https://google.com/api/v1/test", headers={}, exception_class=exception_class)
 
       assert status == exc_info.value.status
