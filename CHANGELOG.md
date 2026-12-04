@@ -14,6 +14,7 @@
 * Fix crashes when the API returns `null` for nested objects or lists, or a vehicle has no image
 * Fix unrelated location and connectivity objects comparing as equal. These now compare by identity
 * Fix `example.py` on Python 3.14
+* Remove the `async-timeout` dependency, using `aiohttp.ClientTimeout` instead
 
 ## v1.7.0
 

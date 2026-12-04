@@ -1,3 +1,4 @@
+import asyncio
 from unittest.mock import AsyncMock
 from urllib import response
 import aiohttp
@@ -117,3 +118,26 @@ async def test_errors_are_logged_and_reraised(caplog, error, log_message):
 
   assert exc_info.value is error
   assert log_message in caplog.text
+
+@pytest.mark.parametrize("status_line", [None, "200 OK", "401 Unauthorized"])
+async def test_stalled_server_is_a_connection_error(status_line):
+  release = asyncio.Event()
+
+  async def stall(reader, writer):
+    await reader.readuntil(b"\r\n\r\n")
+    if status_line:
+      writer.write(f"HTTP/1.1 {status_line}\r\nContent-Length: 10\r\n\r\n".encode())
+    await release.wait()
+    writer.close()
+
+  server = await asyncio.start_server(stall, "127.0.0.1", 0)
+  url = f"http://127.0.0.1:{server.sockets[0].getsockname()[1]}/"
+
+  try:
+    async with aiohttp.ClientSession() as session:
+      with pytest.raises(ApiConnectionError, match="Timeout error"):
+        await APIWrapper(session, timeout=0.1).get(url, headers={})
+  finally:
+    release.set()
+    server.close()
+    await server.wait_closed()

@@ -5,7 +5,6 @@ import time
 import logging
 from socket import gaierror
 import aiohttp
-import async_timeout
 
 from ..errors import APIError, AuthError, SessionError, ApiConnectionError
 
@@ -107,61 +106,72 @@ class APIWrapper:
             params = {}
 
         try:
-            async with async_timeout.timeout(self._timeout):
-                start_time = time.time()
-                _LOGGER.debug("%s %s", method.upper(), url.split("?", 1)[0])
+            timeout = aiohttp.ClientTimeout(total=self._timeout)
+            start_time = time.time()
+            _LOGGER.debug("%s %s", method.upper(), url.split("?", 1)[0])
 
-                response = None
+            response = None
 
-                if method == "get":
-                    response = await self._session.get(url, headers=headers, params=params)
+            if method == "get":
+                response = await self._session.get(
+                    url, headers=headers, params=params, timeout=timeout
+                )
 
-                elif method == "put":
-                    response = await self._session.put(
+            elif method == "put":
+                response = await self._session.put(
+                    url,
+                    headers=headers,
+                    params=params,
+                    json=data,
+                    timeout=timeout
+                )
+
+            elif method == "post":
+                if isinstance(data, str):
+                    response = await self._session.post(
                         url,
                         headers=headers,
                         params=params,
-                        json=data
+                        data=data,
+                        timeout=timeout
                     )
-
-                elif method == "post":
-                    if isinstance(data, str):
-                        response = await self._session.post(
-                            url,
-                            headers=headers,
-                            params=params,
-                            data=data
-                        )
-                    else:
-                        response = await self._session.post(
-                            url,
-                            headers=headers,
-                            params=params,
-                            json=data
-                        )
-
-                elif method == "delete":
-                    response = await self._session.delete(url, headers=headers, params=params)
-
                 else:
-                    raise ValueError(f'Method \'{method}\' not supported')
+                    response = await self._session.post(
+                        url,
+                        headers=headers,
+                        params=params,
+                        json=data,
+                        timeout=timeout
+                    )
 
-                if response is None:
-                    raise APIError(
-                        "Unexpected error from Pod Point API. \
+            elif method == "delete":
+                response = await self._session.delete(
+                    url, headers=headers, params=params, timeout=timeout
+                )
+
+            else:
+                raise ValueError(f'Method \'{method}\' not supported')
+
+            if response is None:
+                raise APIError(
+                    "Unexpected error from Pod Point API. \
 Received a None response when querying."
-                    )
+                )
 
-                end_time = time.time()
-                _LOGGER.debug("%s - %ss", response.status, end_time - start_time)
+            end_time = time.time()
+            _LOGGER.debug("%s - %ss", response.status, end_time - start_time)
 
-                if response.status < 200 or response.status > 204:
-                    await self.__handle_response_error(
-                        response=response,
-                        exception_class=exception_class
-                    )
+            if response.status < 200 or response.status > 204:
+                await self.__handle_response_error(
+                    response=response,
+                    exception_class=exception_class
+                )
 
-                return response
+            # Read the body here, so that a timeout or dropped connection while
+            # receiving it is handled below. aiohttp caches it for the caller.
+            await response.read()
+
+            return response
 
         except asyncio.TimeoutError as exception:
             message = f"Timeout error fetching information from {url} - {exception}"
