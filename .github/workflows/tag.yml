@@ -11,11 +11,11 @@ jobs:
     name: Test and release
     steps:
       - name: Check out code from GitHub
-        uses: "actions/checkout@v3"
+        uses: "actions/checkout@v4"
       - name: Setup Python
-        uses: "actions/setup-python@v4"
+        uses: "actions/setup-python@v5"
         with:
-          python-version: "3.10"
+          python-version: "3.13"
       - name: Install requirements
         run: python3 -m pip install -r requirements_test.txt -r requirements_release.txt
       - name: Run tests
@@ -32,12 +32,12 @@ jobs:
             -p no:sugar \
             tests
       - name: Archive code coverage results
-        uses: actions/upload-artifact@v3
+        uses: actions/upload-artifact@v4
         with:
           name: code-coverage-report
           path: htmlcov/*
       - name: Build release package
-        run: make package
+        run: python3 -m pip install build && make package
       - name: Publish package
         uses: pypa/gh-action-pypi-publish@release/v1
         with:

@@ -7,6 +7,9 @@ from podpointclient.pod import Pod, Socket, StatusKeyName, StatusName, Firmware
 import json
 from datetime import datetime, timezone, timedelta
 import pytz
+import pytest
+from freezegun import freeze_time
+from podpointclient.charge_mode import ChargeMode
 
 from podpointclient.schedule import Schedule, ScheduleStatus
 
@@ -232,3 +235,58 @@ def test_serialisation():
     assert pod.location.to_json() == '{"lat": 51.4995, "lng": 0.1248}'
     assert pod.statuses[0].to_json() == '{"id": 2, "name": "Charging", "key_name": "charging", "label": "Charging", "door": "A", "door_id": 1}'
     assert pod.firmware.to_json() == '{"serial_number": "123456789", "version_info": {"manifest_id": "A30P-3.1.22-00001"}, "update_status": {"is_update_available": false}}'
+
+
+
+def test_firmware_component_serialisation():
+    firmware = Firmware(data=complete_firmware_fixture())
+
+    assert firmware.version_info.to_json() == '{"manifest_id": "A30P-3.1.22-00001"}'
+    assert firmware.update_status.to_json() == '{"is_update_available": false}'
+
+
+def test_pod_with_charge_override():
+    data = complete_pod_fixture()
+    data['charge_override'] = {
+        "ppid": "PSL-254321",
+        "requested_at": "2022-01-01T00:00:00Z",
+        "received_at": "2022-01-01T00:00:00Z",
+        "ends_at": None
+    }
+    pod = Pod(data=data)
+
+    assert pod.charge_override.ppid == "PSL-254321"
+    assert pod.dict['charge_override'] == {
+        "ppid": "PSL-254321",
+        "requested_at": "2022-01-01T00:00:00+00:00",
+        "received_at": "2022-01-01T00:00:00+00:00",
+        "ends_at": None
+    }
+    assert pod.charge_mode == ChargeMode.MANUAL
+
+
+@freeze_time("Jan 1st, 2022")
+@pytest.mark.parametrize("override, expected", [
+    (None, ChargeMode.SMART),
+    ({}, ChargeMode.SMART),
+    ({"ppid": "PSL-254321", "ends_at": "2022-01-01T01:00:00Z"}, ChargeMode.OVERRIDE),
+])
+def test_charge_mode(override, expected):
+    assert Pod(data={"charge_override": override}).charge_mode == expected
+
+
+def test_charge_mode_unknown():
+    assert Pod(data={"charge_override": {"ppid": "PSL-254321"}}).charge_mode is None
+
+
+def test_connector_without_socket_serialisation():
+    pod = Pod(data={"unit_connectors": [{"connector": {"id": 1}}]})
+
+    assert pod.dict['unit_connectors'][0]['connector']['socket'] is None
+
+
+def test_schedule_with_null_status_is_inactive():
+    pod = Pod(data={"charge_schedules": [{"start_day": 1, "status": None}]})
+
+    assert pod.charge_schedules[0].is_active is False
+    assert pod.dict["charge_schedules"][0]["status"] == {"is_active": False}

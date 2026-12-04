@@ -35,7 +35,7 @@ class PodPointClient:
         self,
         username: str,
         password: str,
-        session: aiohttp.ClientSession = aiohttp.ClientSession(),
+        session: aiohttp.ClientSession = None,
         include_timestamp: bool = False,
         http_debug: bool = None,
         refresh_token: str = None,
@@ -44,7 +44,7 @@ class PodPointClient:
         """Pod Point API Client."""
         self.email = username
         self.password = password
-        self._session = session
+        self._session = session if session is not None else aiohttp.ClientSession()
         self._http_debug = http_debug if http_debug is not None else False
         self.auth = Auth(
             email=self.email,
@@ -140,7 +140,7 @@ class PodPointClient:
                 path=f"{UNITS}/{unit_id}{CHARGE_SCHEDULES}"),
             params=self._generate_complete_params(params=None),
             headers=auth_headers(access_token=self.auth.access_token),
-            body=self._schedule_data(enabled=enabled)
+            body=self._schedule_data(enabled=enabled, pod=pod)
         )
 
         #  Quick exit if the response code is 201
@@ -345,6 +345,8 @@ class PodPointClient:
 
     async def async_set_charge_mode_smart(self, pod) -> bool:
         """Set the user's pod into 'smart' charge mode"""
+        await self.auth.async_update_access_token()
+
         response = await self.api_wrapper.delete(
             url=self._url_from_path(
                 path=f"{UNITS}/{pod.unit_id}{CHARGE_OVERRIDE}"
@@ -371,10 +373,21 @@ class PodPointClient:
         return ChargeOverrideFactory().build_charge_override(charge_override_response=json)
 
 
-    def _schedule_data(self, enabled: bool) -> Dict[str, Any]:
+    def _schedule_data(self, enabled: bool, pod: Pod = None) -> Dict[str, Any]:
         """Generate a new schedule body with all the enable attributes set to the `enabled` value"""
+        times = {}
+        day_offset = 0
+        if pod and pod.charge_schedules:
+            current = pod.charge_schedules[0]
+            if current.start_time and current.end_time:
+                times = {"start_time": current.start_time, "end_time": current.end_time}
+                if current.start_day and current.end_day:
+                    # Keep overnight windows ending on the following day
+                    day_offset = (current.end_day - current.start_day) % 7
         schedules: List[Schedule] = ScheduleFactory(
-        ).build_schedules(enabled=enabled)
+        ).build_schedules(enabled=enabled, **times)
+        for schedule in schedules:
+            schedule.end_day = (schedule.start_day - 1 + day_offset) % 7 + 1
 
         d_list = list(map(lambda schedule: schedule.dict, schedules))
 

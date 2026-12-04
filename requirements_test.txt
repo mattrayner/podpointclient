@@ -1,9 +1,9 @@
-pytest==6.2.5
+pytest>=8
+aiohttp<3.14  # aioresponses cannot mock 3.14 yet
 aioresponses
 freezegun
-pytz==2022.1
+pytz
 pytest-aiohttp
-pytest-asyncio
+pytest-asyncio>=0.24
 pytest-cov
 pytest-timeout
-async-timeout

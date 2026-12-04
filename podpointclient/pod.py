@@ -4,6 +4,7 @@ from datetime import datetime
 from typing import Dict, Any, List, Union
 from enum import auto
 import json
+import logging
 from strenum import StrEnum, KebabCaseStrEnum
 
 from .helpers.functions import lazy_convert_to_datetime, lazy_iso_format_datetime
@@ -12,6 +13,9 @@ from .charge import Charge
 from .charge_mode import ChargeMode
 from .charge_override import ChargeOverride
 from .connectivity_status import ConnectivityStatus
+
+
+_LOGGER: logging.Logger = logging.getLogger(__package__)
 
 
 class StatusName(StrEnum):
@@ -234,7 +238,8 @@ class Pod:
         charge_schedules_data = data.get('charge_schedules', [])
         for charge_schedule_data in charge_schedules_data:
             status_data = charge_schedule_data.get('status', None)
-            status_obj = None
+            # Pod Point can return a null status, treat that as inactive
+            status_obj = ScheduleStatus()
             if status_data:
                 status_obj = ScheduleStatus(
                     is_active = status_data.get('is_active', None)
@@ -332,7 +337,7 @@ class Pod:
             return ChargeMode.MANUAL
 
         else:
-            _LOGGER.warn("Unable to caclculate charge mode")
+            _LOGGER.warning("Unable to caclculate charge mode")
             return None
 
     @dataclass
@@ -440,7 +445,7 @@ class Pod:
                 "voltage": self.voltage,
                 "charge_method": self.charge_method,
                 "has_cable": self.has_cable,
-                "socket": self.socket.dict
+                "socket": self.socket.dict if self.socket is not None else None
             }
 
         def to_json(self) -> str:

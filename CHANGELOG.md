@@ -1,5 +1,24 @@
 # Pod Point Client Changelog
 
+## v1.7.0
+
+* Add SMS two-step verification support - @davidcollom
+  * Add `MfaRequired`, `MfaError` and `MfaInvalidCode` errors
+  * Add `Auth.async_start_mfa` and `Auth.async_complete_mfa`
+  * Add `refresh_token` and `on_refresh_token` arguments to `PodPointClient`
+* A refresh token rejected by Google now falls back to password sign-in
+* Require Python 3.9 or newer
+* Fix `RuntimeError: no running event loop` when importing the client outside an event loop - @jamesonuk
+* `Client.async_set_schedule` now keeps the pod's existing schedule times (taken from its first schedule, including overnight windows) - @blundell
+* Fix `Client.async_set_charge_mode_smart` not updating the access token first
+* Fix crashes in `ChargeOverride.to_json`, `Pod.charge_mode`, serialising a connector with no socket, and `ConnectivityStatus` with no EVSEs or connectors
+* Fix a crash when a charge schedule has a null status
+* Declare the `async-timeout` dependency, and remove the unrelated `pyt` dependency
+
+## v1.6.1
+
+* Add `Pod.connectivity_status` - @mattrayner
+
 ## v1.6.0
 
 * Add getting connection status from API:

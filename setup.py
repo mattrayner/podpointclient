@@ -23,8 +23,8 @@ setup(
         "Operating System :: OS Independent",
     ],
     packages=find_packages(exclude=['tests']),
-    install_requires=["aiohttp", "StrEnum>=0.4,<0.5", "pyt"],
-    python_requires=">=3.7",
+    install_requires=["aiohttp>=3", "async-timeout", "StrEnum>=0.4"],
+    python_requires=">=3.9",
     keywords='Pod Point PodPoint',
     include_package_data=True,
 )

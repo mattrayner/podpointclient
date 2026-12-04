@@ -55,11 +55,25 @@ Included in the project is `example.py` which walks through a common scenario:
 python3 example.py --email PODPOINTEMAIL --password PODPOINTPASSWORD
 ```
 
+### Two-step verification
+
+If an account uses SMS two-step verification, sign-in raises `MfaRequired`:
+
+```python
+try:
+    await client.async_credentials_verified()
+except MfaRequired:
+    await client.auth.async_start_mfa()
+    await client.auth.async_complete_mfa(input("SMS code: "))
+```
+
+Pass `on_refresh_token` to `PodPointClient` to be told about new refresh tokens, and pass the saved value back as `refresh_token` to sign in again without another SMS.
+
 ### Setting charging schedules
 
 > **NOTE:** According to Pod Point, schedules can take up to 5 minutes to be recognised by a device. This applies to both updating of a schedule affecting a device, and the device recognising that it is active/inactive due to entering/exiting a schedule window.
 
-Currently this client supports setting the same schedule across all days for the week. By default it is designed to be used as an on/off switch for charging and creates a schedule lasting 1 second, from 00:00:00 - 00:00:01.
+Currently this client supports setting the same schedule across all days for the week. If the pod already has schedules, the start and end times of its first one are kept. By default it is designed to be used as an on/off switch for charging and creates a schedule lasting 1 second, from 00:00:00 - 00:00:01.
 
 Due to the delay in pods recognising that they are in/out of a schedule this realistically means charging is turned off when this schedule is enabled.
 

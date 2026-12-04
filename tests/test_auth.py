@@ -1,7 +1,7 @@
 from datetime import datetime, timedelta
 from timeit import repeat
 from unittest.mock import AsyncMock, MagicMock
-from podpointclient.errors import AuthError, MfaInvalidCode, MfaRequired, SessionError
+from podpointclient.errors import ApiConnectionError, AuthError, MfaError, MfaInvalidCode, MfaRequired, SessionError
 from podpointclient.helpers.auth import Auth
 import aiohttp
 import asyncio
@@ -353,3 +353,174 @@ async def test_sms_sign_in_and_restart(caplog):
     for secret in (PASSWORD, "pending-secret", "sms-session-secret", "012345",
                    "mfa-token-secret", "rotated-token-secret", "access-token-secret"):
         assert secret not in caplog.text
+
+
+@pytest.mark.parametrize("mfa_info", [
+    [],
+    [{"mfaEnrollmentId": "totp-factor", "totpInfo": {}}],
+    [{"mfaEnrollmentId": "one", "phoneInfo": "1"}, {"mfaEnrollmentId": "two", "phoneInfo": "2"}],
+])
+async def test_sign_in_requires_exactly_one_sms_factor(mfa_info):
+    with aioresponses() as m:
+        m.post(f'{GOOGLE_BASE_URL}{PASSWORD_VERIFY}',
+               payload={"mfaPendingCredential": "pending", "mfaInfo": mfa_info})
+
+        async with aiohttp.ClientSession() as session:
+            auth = subject(session)
+
+            with pytest.raises(MfaError, match="Expected exactly one enrolled SMS factor"):
+                await auth.async_update_access_token()
+
+            with pytest.raises(MfaError, match="No pending two-step verification"):
+                await auth.async_start_mfa()
+
+async def test_mfa_calls_out_of_order():
+    auth = Auth(email=EMAIL, password=PASSWORD, session=None)
+
+    with pytest.raises(MfaError, match=r"\(400\) - No pending two-step verification"):
+        await auth.async_start_mfa()
+
+    with pytest.raises(MfaError, match=r"\(400\) - No active SMS challenge"):
+        await auth.async_complete_mfa("012345")
+
+def mfa_pending_subject(session) -> Auth:
+    auth = subject(session)
+    auth._prepare_mfa({
+        "mfaPendingCredential": "pending",
+        "mfaInfo": [{"mfaEnrollmentId": "sms-factor", "phoneInfo": "+44******123"}],
+    })
+
+    return auth
+
+async def test_start_mfa_without_sms_session():
+    with aioresponses() as m:
+        m.post(MFA_START, payload={"phoneResponseInfo": {}})
+
+        async with aiohttp.ClientSession() as session:
+            auth = mfa_pending_subject(session)
+
+            with pytest.raises(MfaError, match="Missing SMS session"):
+                await auth.async_start_mfa()
+
+            with pytest.raises(MfaError, match="No active SMS challenge"):
+                await auth.async_complete_mfa("012345")
+
+async def test_complete_mfa_without_refresh_token():
+    with aioresponses() as m:
+        m.post(MFA_START, payload={"phoneResponseInfo": {"sessionInfo": "sms-session"}})
+        m.post(MFA_FINALIZE, payload={})
+
+        async with aiohttp.ClientSession() as session:
+            auth = mfa_pending_subject(session)
+            await auth.async_start_mfa()
+
+            with pytest.raises(MfaError, match="Missing refresh token after verification"):
+                await auth.async_complete_mfa("012345")
+
+            assert auth.refresh_token is None
+            # The challenge is spent, so it cannot be retried
+            with pytest.raises(MfaError, match="No active SMS challenge"):
+                await auth.async_complete_mfa("012345")
+
+@pytest.mark.parametrize("mock_kwargs, message", [
+    ({"body": "not json"}, r"\(200\) - Invalid verification response"),
+    ({"payload": ["not", "a", "dict"]}, r"\(200\) - Invalid verification response"),
+    ({"status": 500, "payload": {"error": {"message": "OTHER"}}},
+     r"\(500\) - Verification request failed"),
+    ({"exception": aiohttp.ClientConnectionError()},
+     r"\(0\) - Could not contact the verification service"),
+    ({"exception": asyncio.TimeoutError()},
+     r"\(0\) - Could not contact the verification service"),
+])
+async def test_mfa_request_errors(mock_kwargs, message):
+    with aioresponses() as m:
+        m.post(MFA_START, **mock_kwargs)
+
+        async with aiohttp.ClientSession() as session:
+            auth = mfa_pending_subject(session)
+
+            with pytest.raises(MfaError, match=message) as exc_info:
+                await auth.async_start_mfa()
+
+            assert not isinstance(exc_info.value, MfaInvalidCode)
+
+async def test_auth_connection_error():
+    with aioresponses() as m:
+        m.post(f'{GOOGLE_BASE_URL}{PASSWORD_VERIFY}', exception=aiohttp.ClientConnectionError())
+
+        async with aiohttp.ClientSession() as session:
+            auth = subject(session)
+
+            with pytest.raises(ApiConnectionError):
+                await auth.async_update_access_token()
+
+            assert auth.access_token is None
+
+async def test_error_response_body_logged_with_http_debug(caplog):
+    # The API wrapper raises on error statuses first, so a 201 reaches Auth's own handler
+    with aioresponses() as m:
+        m.post(f'{GOOGLE_BASE_URL}{PASSWORD_VERIFY}', status=201, body="debug body")
+
+        async with aiohttp.ClientSession() as session:
+            auth = Auth(EMAIL, PASSWORD, session, http_debug=True)
+
+            with caplog.at_level(logging.DEBUG):
+                with pytest.raises(AuthError, match=r"\(201\) - debug body"):
+                    await auth.async_update_access_token()
+
+            assert "debug body" in caplog.messages
+
+
+def _token(refresh_token):
+    return {"id_token": "access", "refresh_token": refresh_token, "expires_in": "3600"}
+
+
+SESSION_OK = {"sessions": {"id": "session", "user_id": "user"}}
+
+
+async def test_unrotated_token_is_reported_after_sms_sign_in():
+    callback = MagicMock()
+    with aioresponses() as mock:
+        mock.post(f"{GOOGLE_BASE_URL}{PASSWORD_VERIFY}", payload={
+            "mfaPendingCredential": "pending",
+            "mfaInfo": [{"mfaEnrollmentId": "factor", "phoneInfo": "+44"}],
+        })
+        mock.post(MFA_START, payload={"phoneResponseInfo": {"sessionInfo": "sms"}})
+        mock.post(MFA_FINALIZE, payload={"refreshToken": "same"})
+        mock.post(f"{GOOGLE_TOKEN_BASE_URL}{TOKEN}", payload=_token("same"))
+        mock.post(f"{API_BASE_URL}{SESSIONS}", payload=SESSION_OK)
+        async with aiohttp.ClientSession() as session:
+            auth = Auth(EMAIL, PASSWORD, session, on_refresh_token=callback)
+            with pytest.raises(MfaRequired):
+                await auth.async_update_access_token()
+            await auth.async_start_mfa()
+            await auth.async_complete_mfa("1")
+
+    callback.assert_called_once_with("same")
+
+
+async def test_rejected_refresh_token_falls_back_to_password():
+    callback = MagicMock(side_effect=RuntimeError("storage failed"))
+    with aioresponses() as mock:
+        mock.post(f"{GOOGLE_TOKEN_BASE_URL}{TOKEN}", status=400, body="INVALID_REFRESH_TOKEN")
+        mock.post(f"{GOOGLE_BASE_URL}{PASSWORD_VERIFY}", payload={
+            "idToken": "access", "refreshToken": "new", "expiresIn": "3600",
+        })
+        mock.post(f"{API_BASE_URL}{SESSIONS}", payload=SESSION_OK)
+        async with aiohttp.ClientSession() as session:
+            auth = Auth(EMAIL, PASSWORD, session, refresh_token="revoked",
+                        on_refresh_token=callback)
+            assert await auth.async_update_access_token() is True
+
+    callback.assert_called_once_with("new")
+
+
+async def test_server_error_keeps_the_refresh_token():
+    with aioresponses() as mock:
+        mock.post(f"{GOOGLE_TOKEN_BASE_URL}{TOKEN}", status=503, body="unavailable")
+        async with aiohttp.ClientSession() as session:
+            auth = Auth(EMAIL, PASSWORD, session, refresh_token="good")
+            with pytest.raises(AuthError):
+                await auth.async_update_access_token()
+
+    assert auth.refresh_token == "good"

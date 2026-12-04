@@ -1,4 +1,5 @@
-import imp
+import subprocess
+import sys
 
 from aioresponses import aioresponses
 import aiohttp
@@ -42,7 +43,7 @@ async def test_async_credentials_verified():
     with aioresponses() as m:
         m.post(f'{GOOGLE_BASE_URL}{PASSWORD_VERIFY}', payload=auth_response)
         m.post(f'{API_BASE_URL}{SESSIONS}', payload=session_response)
-        m.get(f'{API_BASE_URL}{USERS}/1234{PODS}?include=&perpage=1&page=1&timestamp=1640995200.0', payload=pods_response)
+        m.get(f'{API_BASE_URL}{USERS}/1234{PODS}?perpage=1&page=1&timestamp=1640995200.0', payload=pods_response)
 
         async with aiohttp.ClientSession() as session:
             client = PodPointClient(username="1233", password="1234", session=session, include_timestamp=True)
@@ -70,7 +71,7 @@ async def test_async_credentials_verified_returns_false_if_no_pods():
     with aioresponses() as m:
         m.post(f'{GOOGLE_BASE_URL}{PASSWORD_VERIFY}', payload=auth_response)
         m.post(f'{API_BASE_URL}{SESSIONS}', payload=session_response)
-        m.get(f'{API_BASE_URL}{USERS}/1234{PODS}?include=&perpage=1&page=1&timestamp=1640995200.0', payload=pods_response)
+        m.get(f'{API_BASE_URL}{USERS}/1234{PODS}?perpage=1&page=1&timestamp=1640995200.0', payload=pods_response)
 
         async with aiohttp.ClientSession() as session:
             client = PodPointClient(username="1233", password="1234", session=session, include_timestamp=True)
@@ -96,7 +97,7 @@ async def test_async_credentials_verified_returns_false_if_body_unexpected():
     with aioresponses() as m:
         m.post(f'{GOOGLE_BASE_URL}{PASSWORD_VERIFY}', payload=auth_response)
         m.post(f'{API_BASE_URL}{SESSIONS}', payload=session_response)
-        m.get(f'{API_BASE_URL}{USERS}/1234{PODS}?include=&perpage=1&page=1&timestamp=1640995200.0', payload=pods_response)
+        m.get(f'{API_BASE_URL}{USERS}/1234{PODS}?perpage=1&page=1&timestamp=1640995200.0', payload=pods_response)
 
         async with aiohttp.ClientSession() as session:
             client = PodPointClient(username="1233", password="1234", session=session, include_timestamp=True)
@@ -126,7 +127,7 @@ async def test_async_get_pods_response():
     with aioresponses() as m:
         m.post(f'{GOOGLE_BASE_URL}{PASSWORD_VERIFY}', payload=auth_response)
         m.post(f'{API_BASE_URL}{SESSIONS}', payload=session_response)
-        m.get(f'{API_BASE_URL}{USERS}/1234{PODS}?include=statuses%252Cprice%252Cmodel%252Cunit_connectors%252Ccharge_schedules%252Ccharge_override&perpage=5&page=1&timestamp=1640995200.0', payload=pods_response)
+        m.get(f'{API_BASE_URL}{USERS}/1234{PODS}?include=statuses,price,model,unit_connectors,charge_schedules,charge_override&perpage=5&page=1&timestamp=1640995200.0', payload=pods_response)
 
         async with aiohttp.ClientSession() as session:
             client = PodPointClient(username="1233", password="1234", session=session, include_timestamp=True)
@@ -157,7 +158,7 @@ async def test_async_get_pods_response_without_timestamp():
     with aioresponses() as m:
         m.post(f'{GOOGLE_BASE_URL}{PASSWORD_VERIFY}', payload=auth_response)
         m.post(f'{API_BASE_URL}{SESSIONS}', payload=session_response)
-        m.get(f'{API_BASE_URL}{USERS}/1234{PODS}?include=statuses%252Cprice%252Cmodel%252Cunit_connectors%252Ccharge_schedules%252Ccharge_override&perpage=5&page=1', payload=pods_response)
+        m.get(f'{API_BASE_URL}{USERS}/1234{PODS}?include=statuses,price,model,unit_connectors,charge_schedules,charge_override&perpage=5&page=1', payload=pods_response)
 
         async with aiohttp.ClientSession() as session:
             client = PodPointClient(username="1233", password="1234", session=session, include_timestamp=False)
@@ -199,9 +200,9 @@ async def test_async_get_all_pods_response():
     with aioresponses() as m:
         m.post(f'{GOOGLE_BASE_URL}{PASSWORD_VERIFY}', payload=auth_response)
         m.post(f'{API_BASE_URL}{SESSIONS}', payload=session_response)
-        m.get(f'{API_BASE_URL}{USERS}/1234{PODS}?include=statuses%252Cprice%252Cmodel%252Cunit_connectors%252Ccharge_schedules%252Ccharge_override&perpage=5&page=1', payload=pods_response)
-        m.get(f'{API_BASE_URL}{USERS}/1234{PODS}?include=statuses%252Cprice%252Cmodel%252Cunit_connectors%252Ccharge_schedules%252Ccharge_override&perpage=5&page=2', payload=pods_response)
-        m.get(f'{API_BASE_URL}{USERS}/1234{PODS}?include=statuses%252Cprice%252Cmodel%252Cunit_connectors%252Ccharge_schedules%252Ccharge_override&perpage=5&page=3', payload=pods_response_short)
+        m.get(f'{API_BASE_URL}{USERS}/1234{PODS}?include=statuses,price,model,unit_connectors,charge_schedules,charge_override&perpage=5&page=1', payload=pods_response)
+        m.get(f'{API_BASE_URL}{USERS}/1234{PODS}?include=statuses,price,model,unit_connectors,charge_schedules,charge_override&perpage=5&page=2', payload=pods_response)
+        m.get(f'{API_BASE_URL}{USERS}/1234{PODS}?include=statuses,price,model,unit_connectors,charge_schedules,charge_override&perpage=5&page=3', payload=pods_response_short)
 
         async with aiohttp.ClientSession() as session:
             client = PodPointClient(username="1233", password="1234", session=session, include_timestamp=False)
@@ -244,8 +245,8 @@ async def test_async_get_all_pods_response_with_includes_overridden_and_timestam
     with aioresponses() as m:
         m.post(f'{GOOGLE_BASE_URL}{PASSWORD_VERIFY}', payload=auth_response)
         m.post(f'{API_BASE_URL}{SESSIONS}', payload=session_response)
-        m.get(f'{API_BASE_URL}{USERS}/1234{PODS}?include=foo%252Cbar&perpage=5&page=1&timestamp=1640995200.0', payload=pods_response)
-        m.get(f'{API_BASE_URL}{USERS}/1234{PODS}?include=foo%252Cbar&perpage=5&page=2&timestamp=1640995200.0', payload=pods_response_short)
+        m.get(f'{API_BASE_URL}{USERS}/1234{PODS}?include=foo,bar&perpage=5&page=1&timestamp=1640995200.0', payload=pods_response)
+        m.get(f'{API_BASE_URL}{USERS}/1234{PODS}?include=foo,bar&perpage=5&page=2&timestamp=1640995200.0', payload=pods_response_short)
 
         async with aiohttp.ClientSession() as session:
             client = PodPointClient(username="1233", password="1234", session=session, include_timestamp=True)
@@ -323,7 +324,7 @@ async def test_async_set_schedules_response():
     with aioresponses() as m:
         m.post(f'{GOOGLE_BASE_URL}{PASSWORD_VERIFY}', payload=auth_response)
         m.post(f'{API_BASE_URL}{SESSIONS}', payload=session_response)
-        m.get(f'{API_BASE_URL}{USERS}/1234{PODS}?include=statuses%252Cprice%252Cmodel%252Cunit_connectors%252Ccharge_schedules%252Ccharge_override&perpage=all&timestamp=1640995200.0', payload=pods_response)
+        m.get(f'{API_BASE_URL}{USERS}/1234{PODS}?include=statuses,price,model,unit_connectors,charge_schedules,charge_override&perpage=all&timestamp=1640995200.0', payload=pods_response)
         m.put(f'{API_BASE_URL}{UNITS}/198765{CHARGE_SCHEDULES}?timestamp=1640995200.0', status=201, payload=schedules_response)
         m.put(f'{API_BASE_URL}{UNITS}/198765{CHARGE_SCHEDULES}?timestamp=1640995200.0', status=200, payload=schedules_response)
 
@@ -592,7 +593,7 @@ async def test_async_set_schedules_response():
     with aioresponses() as m:
         m.post(f'{GOOGLE_BASE_URL}{PASSWORD_VERIFY}', payload=auth_response)
         m.post(f'{API_BASE_URL}{SESSIONS}', payload=session_response)
-        m.get(f'{API_BASE_URL}{USERS}/1234{PODS}?include=statuses%252Cprice%252Cmodel%252Cunit_connectors%252Ccharge_schedules%252Ccharge_override&perpage=all&timestamp=1640995200.0', payload=pods_response)
+        m.get(f'{API_BASE_URL}{USERS}/1234{PODS}?include=statuses,price,model,unit_connectors,charge_schedules,charge_override&perpage=all&timestamp=1640995200.0', payload=pods_response)
         m.put(f'{API_BASE_URL}{UNITS}/198765{CHARGE_SCHEDULES}?timestamp=1640995200.0', status=201, payload=schedules_response)
         m.put(f'{API_BASE_URL}{UNITS}/198765{CHARGE_SCHEDULES}?timestamp=1640995200.0', status=200, payload=schedules_response)
 
@@ -1007,10 +1008,9 @@ async def test_async_set_charge_mode_manual_with_unexpected_response():
 @freeze_time("Jan 1st, 2022")
 async def test_async_set_charge_mode_smart_with_204_response():
     auth_response = {
-        "token_type": "Bearer",
-        "expires_in": 1234,
-        "access_token": "1234",
-        "refresh_token": "1234"
+        "idToken": "1234",
+        "expiresIn": "1234",
+        "refreshToken": "1234"
     }
     session_response = {
         "sessions": {
@@ -1053,3 +1053,36 @@ async def test_async_set_charge_mode_smart_with_unexpected_response():
             client = PodPointClient(username="1233", password="1234", session=session, include_timestamp=True)
             override = await client.async_set_charge_mode_smart(pod=Pod(data={"unit_id": 1234}))
             assert override is False
+
+
+@pytest.mark.parametrize("schedules,expected", [
+    ([{"start_time": "01:00:00", "end_time": "05:00:00"}], ("01:00:00", "05:00:00")),
+    ([{"start_time": None, "end_time": None}], ("00:00:00", "00:00:01")),
+    ([], ("00:00:00", "00:00:01")),
+])
+async def test_schedule_data_keeps_existing_times(schedules, expected):
+    async with aiohttp.ClientSession() as session:
+        client = PodPointClient(username="1233", password="1234", session=session)
+        data = client._schedule_data(enabled=True, pod=Pod(data={"charge_schedules": schedules}))["data"]
+
+    assert len(data) == 7
+    assert {(d["start_time"], d["end_time"]) for d in data} == {expected}
+
+
+async def test_client_creates_a_session_when_none_is_given():
+    client = PodPointClient(username="1233", password="1234")
+    assert isinstance(client._session, aiohttp.ClientSession)
+    await client._session.close()
+
+
+def test_client_module_imports_without_an_event_loop():
+    subprocess.run([sys.executable, "-c", "import podpointclient.client"], check=True)
+
+
+async def test_schedule_data_keeps_overnight_windows():
+    schedule = {"start_day": 1, "end_day": 2, "start_time": "23:30:00", "end_time": "05:30:00"}
+    async with aiohttp.ClientSession() as session:
+        client = PodPointClient(username="1233", password="1234", session=session)
+        data = client._schedule_data(enabled=True, pod=Pod(data={"charge_schedules": [schedule]}))["data"]
+
+    assert [d["end_day"] for d in data] == [2, 3, 4, 5, 6, 7, 1]

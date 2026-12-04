@@ -1,6 +1,8 @@
 import json
+import pytest
 from freezegun import freeze_time
 from podpointclient.charge_override import ChargeOverride
+from podpointclient.factories import ChargeOverrideFactory
 from datetime import datetime, timezone, timedelta
 
 @freeze_time("Jan 1st, 2022")
@@ -53,3 +55,21 @@ def test_empty_charge_override():
     }
 
     assert charge_override.active is False
+
+
+def test_charge_override_to_json():
+    charge_override = ChargeOverride(data={"ppid": "PSL-123456", "ends_at": "2022-01-01T03:02:01.000Z"})
+
+    assert json.loads(charge_override.to_json()) == {
+        "ppid": "PSL-123456",
+        "requested_at": None,
+        "received_at": None,
+        "ends_at": "2022-01-01T03:02:01+00:00"
+    }
+
+
+def test_charge_override_factory():
+    factory = ChargeOverrideFactory()
+
+    assert factory.build_charge_override(None) is None
+    assert factory.build_charge_override({"ppid": "PSL-123456"}).ppid == "PSL-123456"
