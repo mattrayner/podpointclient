@@ -52,7 +52,9 @@ class Session:
                 _LOGGER.debug(redact(json))
 
             if json and json.get('sessions', None):
-                self.user_id = json['sessions']['user_id']
+                user_id = json['sessions']['user_id']
+                # Pod Point sends an int, but it is only used in URLs
+                self.user_id = str(user_id) if user_id is not None else None
                 self.session_id = json['sessions']['id']
                 return_value = True
         except TypeError as exception:

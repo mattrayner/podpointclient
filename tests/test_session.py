@@ -34,6 +34,18 @@ async def test_create_happy_path(aiohttp_client):
             assert session.user_id == '1234'
             assert session.session_id == '5678'
 
+@pytest.mark.asyncio
+async def test_create_stores_an_int_user_id_as_a_string():
+    session_response = {"sessions": {"id": "5678", "user_id": 1234}}
+
+    with aioresponses() as m:
+        m.post(f'{API_BASE_URL}{SESSIONS}', payload=session_response)
+
+        async with aiohttp.ClientSession() as session:
+            session = Session(email='test@example.com', password='foo',access_token='1234', session=session)
+            assert await session.create() is True
+            assert session.user_id == '1234'
+
 async def test_session_401_error():
     with aioresponses() as m:
         m.post(f'{API_BASE_URL}{SESSIONS}', status=401, body="bar error")

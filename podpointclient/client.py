@@ -14,8 +14,8 @@ from .helpers.redact import redact, redact_body, redact_text
 from .factories import PodFactory, ScheduleFactory, ChargeFactory, FirmwareFactory, UserFactory, ChargeOverrideFactory, ConnectivityStatusFactory
 from .pod import Pod, Firmware
 from .charge import Charge
-# No longer used here, but kept so existing imports from this module still work
-from .charge_mode import ChargeMode  # pylint: disable=unused-import
+# No longer used here, but re-exported so existing imports from this module still work
+from .charge_mode import ChargeMode as ChargeMode  # pylint: disable=unused-import
 from .charge_override import ChargeOverride
 from .connectivity_status import ConnectivityStatus
 from .schedule import Schedule

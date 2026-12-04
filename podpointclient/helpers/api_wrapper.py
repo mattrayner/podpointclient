@@ -21,10 +21,10 @@ class APIWrapper:
     def __init__(
         self,
         session: aiohttp.ClientSession,
-        timeout: Optional[int] = TIMEOUT,
+        timeout: Optional[float] = TIMEOUT,
         http_debug: bool = False
     ) -> None:
-        self._timeout: Optional[int] = timeout
+        self._timeout: Optional[float] = timeout
         self._http_debug: bool = http_debug
         self._session: aiohttp.ClientSession = session
 
