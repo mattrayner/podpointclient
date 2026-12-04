@@ -9,9 +9,9 @@ permissions:
   contents: read
 
 jobs:
-  tests:
+  build:
     runs-on: "ubuntu-latest"
-    name: Test and release
+    name: Test and build
     steps:
       - name: Check out code from GitHub
         uses: "actions/checkout@v7"
@@ -52,7 +52,25 @@ jobs:
           path: htmlcov/*
       - name: Build release package
         run: python3 -m pip install build && make package
+      - name: Upload release package
+        uses: actions/upload-artifact@v7
+        with:
+          name: dist
+          path: dist/*
+          if-no-files-found: error
+
+  publish:
+    runs-on: "ubuntu-latest"
+    name: Publish to PyPI
+    needs: build
+    environment: pypi
+    permissions:
+      id-token: write # PyPI trusted publishing
+    steps:
+      - name: Download release package
+        uses: actions/download-artifact@v8
+        with:
+          name: dist
+          path: dist
       - name: Publish package
         uses: pypa/gh-action-pypi-publish@release/v1
-        with:
-          password: ${{ secrets.PYPI_API_TOKEN }}

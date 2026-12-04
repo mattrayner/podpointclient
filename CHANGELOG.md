@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+* Publish releases to PyPI using trusted publishing instead of an API token
 * Add `PodPointClient.async_close` and `async with` support, closing only a session the client created
 * A session response with no session data now raises `APIError` instead of returning `False`
 * Add `SessionError.status`
