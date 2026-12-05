@@ -68,7 +68,12 @@ def is_temporary_error(status: int, body: Any) -> bool:
 
     try:
         if isinstance(body, str):
-            body = loads(body)
+            try:
+                body = loads(body)
+            except (ValueError, RecursionError):
+                # Pod Point and Google reject credentials with JSON. A 403 page which
+                # is not JSON comes from something in front of them blocking requests
+                return status == 403
         error = body["error"]
         message = error.get("message")
         error_status = error.get("status")

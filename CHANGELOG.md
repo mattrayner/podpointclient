@@ -1,5 +1,9 @@
 # Pod Point Client Changelog
 
+## 2.0.2
+
+* A `403` without a JSON body, as returned when requests are temporarily blocked, raises `ApiServerError` instead of `AuthError` or `SessionError`, so it is not mistaken for rejected credentials
+
 ## 2.0.1
 
 * Fix firmware serial number, version and update status always being empty, as Pod Point send them in camelCase

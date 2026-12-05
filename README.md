@@ -87,7 +87,7 @@ Error | Meaning
 `MfaInvalidCode` | *The SMS code was wrong* - Ask for the code again. A subclass of `MfaError`.
 `MfaError` | *The SMS challenge could not be started or completed, including when the verification service could not be reached. `async_start_mfa` also raises it, with the response's `status`, for rate limiting or server errors* - A subclass of `AuthError`.
 `ApiConnectionError` | *Pod Point could not be reached* - Retry later.
-`ApiServerError` | *Rate limiting (429), a server error (5xx) or a sign-in throttled by Google, from any call except `async_start_mfa`* - A subclass of `ApiConnectionError`, never of `AuthError`. Retry later.
+`ApiServerError` | *Rate limiting (429), a server error (5xx), a `403` which is not JSON (requests being blocked) or a sign-in throttled by Google, from any call except `async_start_mfa`* - A subclass of `ApiConnectionError`, never of `AuthError`. Retry later.
 `APIError` | *Anything else, such as an unexpected response* - The base class of all of these.
 
 ### Setting charging schedules
