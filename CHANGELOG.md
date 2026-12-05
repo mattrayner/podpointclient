@@ -2,6 +2,8 @@
 
 ## 2.0.0
 
+**2FA restriction:** Pod Point have made an active decision to prevent third parties from requesting SMS verification codes, so accounts with 2FA enabled cannot currently sign in with this library. The two-step verification methods remain, but should not be expected to succeed.
+
 ### Breaking changes
 
 * Rate limiting (429), server errors (5xx) and throttled sign-ins raise `ApiServerError`, a connection error, instead of `AuthError`, `SessionError` or `APIError`
