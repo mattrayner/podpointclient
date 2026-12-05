@@ -4,6 +4,7 @@ import asyncio
 import logging
 from datetime import datetime, timedelta
 from typing import Any, Callable, Dict, NoReturn, Optional, Type, Union
+from urllib.parse import urlencode
 
 import aiohttp
 
@@ -153,7 +154,9 @@ class Auth():
                 headers["Content-type"] = 'application/x-www-form-urlencoded'
 
                 url = f"{GOOGLE_TOKEN_BASE_URL}{TOKEN}"
-                body = f"grant_type=refresh_token&refresh_token={self.refresh_token}"
+                body = urlencode(
+                    {"grant_type": "refresh_token", "refresh_token": self.refresh_token}
+                )
 
                 id_token_response = 'id_token'
                 refresh_token_response = 'refresh_token'

@@ -791,3 +791,18 @@ async def test_missing_session_carries_the_status(body):
 
     assert type(exc_info.value) is APIError
     assert exc_info.value.status == 201
+
+
+async def test_refresh_token_is_url_encoded():
+    with aioresponses() as mock:
+        url = f"{GOOGLE_TOKEN_BASE_URL}{TOKEN}"
+        mock.post(url, status=400, body="INVALID_REFRESH_TOKEN")
+        async with aiohttp.ClientSession() as session:
+            auth = Auth(EMAIL, None, session, refresh_token="a+b/c=&d")
+            with pytest.raises(AuthError):
+                await auth.async_update_access_token()
+        request = next(iter(mock.requests.values()))[0]
+
+    assert request.kwargs["data"] == (
+        "grant_type=refresh_token&refresh_token=a%2Bb%2Fc%3D%26d"
+    )
