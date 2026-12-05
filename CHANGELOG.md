@@ -1,5 +1,9 @@
 # Pod Point Client Changelog
 
+## 2.0.1
+
+* Fix firmware serial number, version and update status always being empty, as Pod Point send them in camelCase
+
 ## 2.0.0
 
 **2FA restriction:** Pod Point have made an active decision to prevent third parties from requesting SMS verification codes, so accounts with 2FA enabled cannot currently sign in with this library. The two-step verification methods remain, but should not be expected to succeed.

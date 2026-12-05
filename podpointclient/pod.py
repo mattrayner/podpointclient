@@ -91,20 +91,25 @@ class FirmwareStatus:
 class Firmware:
     """Representation of the pod's Firmware report"""
     def __init__(self, data: Dict[str, Any]) -> None:
-        self.serial_number: Optional[str]            = data.get('serial_number', None)
+        # Pod Point send camelCase names, older responses used snake_case
+        self.serial_number: Optional[str] = data.get('serialNumber') or data.get('serial_number')
         self.version_info: Optional[FirmwareVersion] = None
         self.update_status: Optional[FirmwareStatus] = None
 
-        firmware_version_data = data.get('version_info', None)
+        firmware_version_data = data.get('versionInfo') or data.get('version_info')
         if firmware_version_data:
             self.version_info = FirmwareVersion(
-                manifest_id=firmware_version_data.get('manifest_id', None)
+                manifest_id=firmware_version_data.get('manifestId')
+                or firmware_version_data.get('manifest_id')
             )
 
-        update_status_data = data.get('update_status', None)
+        update_status_data = data.get('updateStatus') or data.get('update_status')
         if update_status_data:
+            # False is a real value, so this cannot fall back with `or`
             self.update_status = FirmwareStatus(
-                is_update_available=update_status_data.get('is_update_available', None)
+                is_update_available=update_status_data.get(
+                    'isUpdateAvailable', update_status_data.get('is_update_available')
+                )
             )
 
     @property
