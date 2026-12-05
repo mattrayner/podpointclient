@@ -1,5 +1,8 @@
 # Pod Point Client
 
+> [!IMPORTANT]
+> **Two-factor authentication (2FA) is not supported by Pod Point for third parties.** Pod Point have made an active decision to prevent third parties from requesting SMS verification codes, so accounts with 2FA enabled cannot currently sign in with this library. Disable 2FA in the 'original' Pod Point app to use it.
+
 [![GitHub Release][releases-shield]][releases]
 [![GitHub Activity][commits-shield]][commits]
 [![License][license-shield]](LICENSE)
@@ -61,7 +64,7 @@ If you don't pass a `session`, close the client when you are done, either with `
 
 ### Two-step verification
 
-If an account uses SMS two-step verification, sign-in raises `MfaRequired`:
+If an account uses SMS two-step verification, sign-in raises `MfaRequired`. Pod Point currently block the SMS request, so catch it to tell your user rather than expecting the flow below to succeed:
 
 ```python
 try:
