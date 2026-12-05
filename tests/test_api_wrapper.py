@@ -221,3 +221,14 @@ async def test_zero_timeout_fails_without_a_request(timeout):
     await APIWrapper(session, timeout=timeout).get("https://google.com/api/v1/test", headers={})
 
   session.get.assert_not_called()
+
+@pytest.mark.asyncio
+async def test_api_error_is_not_reported_as_unexpected(caplog):
+  with aioresponses() as m:
+    m.get('https://google.com/api/v1/test', status=404, body="Not found")
+
+    async with aiohttp.ClientSession() as session:
+      with pytest.raises(APIError):
+        await APIWrapper(session).get("https://google.com/api/v1/test", headers={})
+
+  assert "Something really wrong happened" not in caplog.text

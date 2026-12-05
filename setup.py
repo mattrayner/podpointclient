@@ -19,7 +19,7 @@ setup(
     license="MIT",
     classifiers=[
         "Programming Language :: Python :: 3",
-        "License :: OSI Approved :: MIT License",
+        "Typing :: Typed",
         "Operating System :: OS Independent",
     ],
     packages=find_packages(exclude=['tests']),

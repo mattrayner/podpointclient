@@ -215,6 +215,10 @@ Received a None response when querying."
             )
             raise exception
 
+        except APIError:
+            # An ordinary API error, which the caller handles
+            raise
+
         except Exception as exception:  # pylint: disable=broad-except
             _LOGGER.error("Something really wrong happened")
             raise exception
