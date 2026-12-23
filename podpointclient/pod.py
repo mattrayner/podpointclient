@@ -175,6 +175,8 @@ class Pod:
         self.last_message_at: Optional[datetime] = None
         self.charging_state: Optional[str]       = None
         self.connectivity_status: Optional[ConnectivityStatus] = None
+        self.smart_charging_status: Optional[str] = None
+        self.manual_schedules: List[Schedule] = []
 
         self.firmware: Union[Firmware, None] = None
 
@@ -327,15 +329,26 @@ class Pod:
         return json.dumps(self.dict, ensure_ascii=False)
     
     @property
+    def is_pod_home(self) -> bool:
+        """Whether this pod is managed by Pod Home delegated smart charging."""
+        return self.smart_charging_status is not None
+
+    @property
     def charge_mode(self) -> Optional[ChargeMode]:
         """what is the current charge override mode?"""
         override = self.charge_override
 
+        if override is not None and override.active:
+            return ChargeMode.OVERRIDE
+
+        if self.smart_charging_status is not None:
+            if self.smart_charging_status == "ACTIVE":
+                return ChargeMode.SMART
+            if self.smart_charging_status == "INACTIVE":
+                return ChargeMode.MANUAL
+
         if override is None or override.ppid is None:
             return ChargeMode.SMART
-
-        if override.active:
-            return ChargeMode.OVERRIDE
 
         # An override which has run out no longer applies
         if override.ends_at is not None:

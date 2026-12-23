@@ -113,11 +113,20 @@ async def test_connection_errors(aiohttp_client):
 
       assert "Connection Error: Timeout error fetching information from https://google.com/api/v1/test - Connection timeout test" in str(exc_info.value)
 
+async def test_patch():
+  with aioresponses() as m:
+    m.patch('https://google.com/api/v1/test', status=204)
+
+    async with aiohttp.ClientSession() as session:
+      wrapper = APIWrapper(session)
+      async with await wrapper.patch("https://google.com/api/v1/test", body={"status": "INACTIVE"}, headers={}) as result:
+        assert 204 == result.status
+
 async def test_unsupported_method(caplog):
   wrapper = APIWrapper(session=None)
 
-  with pytest.raises(ValueError, match="Method 'patch' not supported"):
-    await wrapper._APIWrapper__wrapper(method="patch", url="https://google.com/api/v1/test")
+  with pytest.raises(ValueError, match="Method 'options' not supported"):
+    await wrapper._APIWrapper__wrapper(method="options", url="https://google.com/api/v1/test")
 
   assert "Something really wrong happened" in caplog.text
 

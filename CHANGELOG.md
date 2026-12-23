@@ -1,5 +1,15 @@
 # Pod Point Client Changelog
 
+## 2.1.0
+
+* Add support for Pod Home charger-centric APIs:
+  * `async_get_smart_charging_status` and `async_set_smart_charging` (`GET`/`PATCH /smart-charging/delegated-controls/{ppid}`)
+  * `async_get_charger_charge_overrides`, `async_set_basic_charge_mode_always_on`, and `async_set_basic_charge_mode_scheduled` (`GET`/`POST`/`DELETE /chargers/{ppid}/charge-overrides`)
+  * `async_get_manual_schedules` (`GET /chargers/{ppid}/manual-schedules`)
+* Fall back automatically to Pod Home endpoints when legacy `/api3/v5/units/{unit_id}/charge-override` returns `403`
+* Add `Pod.smart_charging_status`, `Pod.manual_schedules`, and `Pod.is_pod_home`, and derive `Pod.charge_mode` from `smart_charging_status` when present
+* Add `APIWrapper.patch` support
+
 ## 2.0.2
 
 * A `403` without a JSON body, as returned when requests are temporarily blocked, raises `ApiServerError` instead of `AuthError` or `SessionError`, so it is not mistaken for rejected credentials

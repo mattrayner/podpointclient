@@ -80,6 +80,24 @@ class APIWrapper:
             exception_class=exception_class
         )
 
+    async def patch(
+        self,
+        url: str,
+        body: Any,
+        headers: Dict[str, Any],
+        params: Optional[Dict[str, Any]] = None,
+        exception_class: Type[APIError] = APIError
+    ) -> aiohttp.ClientResponse:
+        """Make a PATCH request"""
+        return await self.__wrapper(
+            method="patch",
+            url=url,
+            params=params,
+            data=body,
+            headers=headers,
+            exception_class=exception_class
+        )
+
     async def delete(
         self,
         url: str,
@@ -155,6 +173,15 @@ class APIWrapper:
                         json=data,
                         timeout=timeout
                     )
+
+            elif method == "patch":
+                response = await self._session.patch(
+                    url,
+                    headers=headers,
+                    params=params,
+                    json=data,
+                    timeout=timeout
+                )
 
             elif method == "delete":
                 response = await self._session.delete(
