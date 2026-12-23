@@ -345,7 +345,17 @@ class Pod:
             if self.smart_charging_status == "ACTIVE":
                 return ChargeMode.SMART
             if self.smart_charging_status == "INACTIVE":
-                return ChargeMode.MANUAL
+                # Only an open-ended override keeps charging always on
+                if (
+                    override is not None
+                    and override.ends_at is None
+                    and override.requested_at is not None
+                ):
+                    return ChargeMode.MANUAL
+                return ChargeMode.SCHEDULED
+
+            # A status we do not know about says nothing about the mode
+            return None
 
         if override is None or override.ppid is None:
             return ChargeMode.SMART

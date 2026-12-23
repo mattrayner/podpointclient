@@ -142,6 +142,8 @@ class APIWrapper:
 
             response: Optional[aiohttp.ClientResponse] = None
 
+            # Writes never follow redirects, as a 307 or 308 would send the body,
+            # which can hold credentials, to wherever it points
             if method == "get":
                 response = await self._session.get(
                     url, headers=headers, params=params, timeout=timeout
@@ -153,7 +155,8 @@ class APIWrapper:
                     headers=headers,
                     params=params,
                     json=data,
-                    timeout=timeout
+                    timeout=timeout,
+                    allow_redirects=False
                 )
 
             elif method == "post":
@@ -163,7 +166,8 @@ class APIWrapper:
                         headers=headers,
                         params=params,
                         data=data,
-                        timeout=timeout
+                        timeout=timeout,
+                        allow_redirects=False
                     )
                 else:
                     response = await self._session.post(
@@ -171,7 +175,8 @@ class APIWrapper:
                         headers=headers,
                         params=params,
                         json=data,
-                        timeout=timeout
+                        timeout=timeout,
+                        allow_redirects=False
                     )
 
             elif method == "patch":
@@ -180,12 +185,17 @@ class APIWrapper:
                     headers=headers,
                     params=params,
                     json=data,
-                    timeout=timeout
+                    timeout=timeout,
+                    allow_redirects=False
                 )
 
             elif method == "delete":
                 response = await self._session.delete(
-                    url, headers=headers, params=params, timeout=timeout
+                    url,
+                    headers=headers,
+                    params=params,
+                    timeout=timeout,
+                    allow_redirects=False
                 )
 
             else:

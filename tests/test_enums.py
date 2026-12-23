@@ -9,7 +9,7 @@ from podpointclient.pod import StatusName, StatusKeyName
 
 
 @pytest.mark.parametrize("enum_class,expected", [
-    (ChargeMode, {"MANUAL": "Manual", "SMART": "Smart", "OVERRIDE": "Override"}),
+    (ChargeMode, {"MANUAL": "Manual", "SMART": "Smart", "OVERRIDE": "Override", "SCHEDULED": "Scheduled"}),
     (StatusName, {
         "AVAILABLE": "Available",
         "UNAVAILABLE": "Unavailable",

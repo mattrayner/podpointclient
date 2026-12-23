@@ -5,3 +5,5 @@ class ChargeMode(StringEnum):
     MANUAL   = "Manual"
     SMART    = "Smart"
     OVERRIDE = "Override"
+    # Pod Home chargers only: smart charging is off and the charger follows its schedule
+    SCHEDULED = "Scheduled"

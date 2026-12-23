@@ -1,5 +1,17 @@
 # Pod Point Client Changelog
 
+## 2.1.1
+
+* A temporarily blocked request (a `403` without a JSON body) to a Pod Home endpoint raises `ApiServerError`, instead of being treated as a charger without Pod Home support or triggering a fallback
+* Unreadable responses from the Pod Home charge override and manual schedule endpoints raise `APIError` or `ApiConnectionError`, instead of `aiohttp` or JSON errors which could contain the PPID
+* Add `ChargeMode.SCHEDULED`, which `Pod.charge_mode` returns for a Pod Home charger with smart charging off and no override. This was `MANUAL`, which now only means that charging is always on. An unknown smart charging status gives `None`
+* `async_set_charge_mode_smart` enables smart charging after removing overrides when falling back to the Pod Home endpoints
+* Choose the override which still applies, then the most recent, whatever order Pod Point return them in
+* Accept empty (`204`) responses when reading schedules or creating an override
+* Do not send Pod Home or connectivity requests for a pod without a PPID
+* Encode identifiers used in URLs, and do not follow redirects when sending data
+* Redact PPIDs in smart charging URLs, `address_id`, and lower case bearer tokens and PPIDs, and never log broken JSON which follows a byte order mark or `)]}'`
+
 ## 2.1.0
 
 * Add support for Pod Home charger-centric APIs:

@@ -5,6 +5,7 @@ import logging
 from datetime import datetime
 from json import loads
 import re
+from urllib.parse import quote
 
 import aiohttp
 
@@ -29,13 +30,20 @@ def auth_headers(access_token: Optional[str]) -> Dict[str, str]:
     combined_headers.update(auth_header)
     return combined_headers
 
-async def async_read_json(response: aiohttp.ClientResponse) -> Optional[Dict[str, Any]]:
-    """Read a JSON object (or null) from a response, raising library errors.
+def path_segment(value: object) -> str:
+    """Encode an identifier so that it is always exactly one segment of a URL path"""
+    segment = str(value)
+    if segment in ("", ".", ".."):
+        raise APIError("Unable to build a Pod Point URL from an invalid identifier")
+    return quote(segment, safe="")
+
+async def async_read_json_value(response: aiohttp.ClientResponse) -> Any:
+    """Read any JSON value from a response, raising library errors.
 
     These are never AuthError or SessionError, as an unreadable reply (such as a
     maintenance page) does not mean the credentials are wrong."""
     try:
-        json = await response.json()
+        return await response.json()
     except aiohttp.ContentTypeError as exception:
         raise APIError(
             f"Unexpected non-JSON response ({response.status}) from Pod Point",
@@ -51,6 +59,10 @@ async def async_read_json(response: aiohttp.ClientResponse) -> Optional[Dict[str
             f"Error reading response from Pod Point - {redact_text(exception)}",
             status=response.status
         ) from None
+
+async def async_read_json(response: aiohttp.ClientResponse) -> Optional[Dict[str, Any]]:
+    """As async_read_json_value, but only accepting a JSON object (or null)."""
+    json = await async_read_json_value(response)
 
     if json is not None and not isinstance(json, dict):
         raise APIError(

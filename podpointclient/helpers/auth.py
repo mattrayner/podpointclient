@@ -286,7 +286,10 @@ When calculating expiry date, got: {exception}.",
         # MFA request and response bodies contain one-time credentials.
         try:
             async with self._session.post(
-                url, json=body, timeout=aiohttp.ClientTimeout(total=10)
+                url,
+                json=body,
+                timeout=aiohttp.ClientTimeout(total=10),
+                allow_redirects=False,
             ) as response:
                 # Rate limiting and server errors are worth retrying, whatever the body
                 if is_temporary_error(response.status, None):

@@ -11,7 +11,7 @@ SENSITIVE_KEYS = {
     "email", "emailaddress", "name", "firstname", "lastname", "fullname", "displayname",
     "surname", "forename", "givenname", "familyname", "dob", "dateofbirth",
     "phone", "phonenumber", "phoneinfo", "mobile", "mobilenumber",
-    "billingaddress", "address", "address1", "address2", "address3",
+    "billingaddress", "address", "addressid", "address1", "address2", "address3",
     "addressline1", "addressline2", "addressline3", "line1", "line2", "line3",
     "street", "town", "city", "county", "postcode", "postalcode", "zip", "zipcode",
     "businessname", "location", "lat", "lng", "latitude", "longitude", "description",
@@ -46,13 +46,13 @@ TEXT_PATTERNS = [
         rf"\1{REDACTED}"
     ),
     # User ids and PPIDs in URL paths
-    (re.compile(r"(/(?:users|chargers)/)[^/\s?'\"]+"), rf"\1{REDACTED}"),
+    (re.compile(r"(/(?:users|chargers|delegated-controls)/)[^/\s?'\"]+"), rf"\1{REDACTED}"),
     (
         re.compile(r"(?<![\w.+%-])[\w.+%-]+(?:@|%40)[\w-]{1,63}(?:\.[\w-]{1,63}){1,8}"),
         REDACTED
     ),
-    (re.compile(r"Bearer(?:\s|%20|\+)+[\w.~+/=%-]+"), f"Bearer {REDACTED}"),
-    (re.compile(r"PSL-\d+"), REDACTED),
+    (re.compile(r"Bearer(?:\s|%20|\+)+[\w.~+/=%-]+", re.IGNORECASE), f"Bearer {REDACTED}"),
+    (re.compile(r"PSL-\d+", re.IGNORECASE), REDACTED),
 ]
 
 # Runs which may hold JSON web tokens, which can follow other characters, such
@@ -146,7 +146,9 @@ def debug_error_body(body: str, content_type: Optional[str] = None) -> str:
         return redacted
 
     # Broken JSON cannot be redacted by key, so don't show any of it
-    if body.lstrip().startswith(("{", "[", '"')):
+    # including when it follows a byte order mark or an anti-hijacking prefix
+    start = body.lstrip("\ufeff \t\r\n")
+    if start.startswith(("{", "[", '"', ")]}'")):
         snippet = redacted
     else:
         snippet = redact_text(body)[:SNIPPET_LENGTH]
