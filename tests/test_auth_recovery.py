@@ -3,13 +3,18 @@ import asyncio
 from datetime import datetime, timedelta, timezone
 
 import aiohttp
-from aioresponses import aioresponses
+from aioresponses import CallbackResult, aioresponses
 import pytest
 
+from podpointclient.client import PodPointClient
+
 from podpointclient.endpoints import (
-    API_BASE_URL, GOOGLE_BASE_URL, GOOGLE_TOKEN_BASE_URL, PASSWORD_VERIFY, SESSIONS, TOKEN,
+    API_BASE_URL, GOOGLE_BASE_URL, GOOGLE_TOKEN_BASE_URL, MOBILE_API_BASE_URL, PASSWORD_VERIFY,
+    SESSIONS, TOKEN,
 )
+from podpointclient.errors import APIError, ApiConnectionError, AuthError
 from podpointclient.helpers.auth import Auth
+from podpointclient.pod import Pod
 
 EMAIL = "test@example.com"
 PASSWORD = "passw0rd!"
@@ -53,3 +58,111 @@ async def test_naive_and_aware_expiry_values_are_accepted(offset, valid, now):
     auth.access_token_expiry = now() + timedelta(minutes=offset)
 
     assert auth.check_access_token() is valid
+
+
+PPID = "PSL-1"
+CONTROLS = f"{MOBILE_API_BASE_URL}/smart-charging/delegated-controls/{PPID}"
+LEGACY = f"{API_BASE_URL}/units/1/charge-override"
+UNAUTHORIZED = {"status": 401, "payload": {"message": "Unauthorized"}}
+
+
+def pod():
+    return Pod(data={"unit_id": 1, "ppid": PPID})
+
+
+def sent_tokens(mock, method, url):
+    return [
+        call.kwargs["headers"]["Authorization"]
+        for key, calls in mock.requests.items()
+        if key[0] == method and str(key[1]).startswith(url)
+        for call in calls
+    ]
+
+
+def posts(mock, url):
+    return sum(len(calls) for key, calls in mock.requests.items() if str(key[1]) == url)
+
+
+@pytest.fixture(name="mock")
+def mock_fixture():
+    with aioresponses() as m:
+        m.post(SIGN_IN, payload=sign_in_payload())
+        m.post(SESSION, payload=SESSION_OK, repeat=True)
+        yield m
+
+
+@pytest.fixture(name="client")
+async def client_fixture():
+    async with aiohttp.ClientSession() as session:
+        yield PodPointClient(EMAIL, PASSWORD, session=session)
+
+
+async def test_rejected_token_is_refreshed_and_the_read_retried(mock, client):
+    mock.post(REFRESH, payload=refresh_payload())
+    mock.get(CONTROLS, **UNAUTHORIZED)
+    mock.get(CONTROLS, payload={"status": "ACTIVE"})
+
+    assert await client.async_get_smart_charging_status(pod()) == "ACTIVE"
+    assert sent_tokens(mock, "GET", CONTROLS) == ["Bearer first", "Bearer second"]
+
+
+async def test_rejected_token_is_refreshed_and_the_write_retried(mock, client):
+    mock.post(REFRESH, payload=refresh_payload())
+    mock.patch(CONTROLS, **UNAUTHORIZED)
+    mock.patch(CONTROLS, status=204)
+
+    assert await client.async_set_smart_charging(pod(), enabled=True) is True
+    assert sent_tokens(mock, "PATCH", CONTROLS) == ["Bearer first", "Bearer second"]
+
+
+async def test_a_second_rejection_is_raised(mock, client):
+    mock.post(REFRESH, payload=refresh_payload())
+    mock.get(CONTROLS, repeat=True, **UNAUTHORIZED)
+
+    with pytest.raises(APIError) as exc_info:
+        await client.async_get_smart_charging_status(pod())
+
+    assert type(exc_info.value) is APIError
+    assert exc_info.value.status == 401
+    assert len(sent_tokens(mock, "GET", CONTROLS)) == 2
+    assert posts(mock, REFRESH) == 1
+
+
+@pytest.mark.parametrize("failure", [
+    {"status": 503, "body": "busy"},
+    {"exception": aiohttp.ClientConnectionError()},
+])
+async def test_temporary_errors_do_not_refresh_the_token(mock, client, failure):
+    mock.get(CONTROLS, **failure)
+
+    with pytest.raises(ApiConnectionError):
+        await client.async_get_smart_charging_status(pod())
+
+    assert len(sent_tokens(mock, "GET", CONTROLS)) == 1
+    assert posts(mock, REFRESH) == 0
+
+
+async def test_concurrent_rejections_refresh_once(mock, client):
+    mock.post(REFRESH, payload=refresh_payload(), repeat=True)
+
+    def reject_old_token(_, **kwargs):
+        rejected = kwargs["headers"]["Authorization"] == "Bearer first"
+        return CallbackResult(status=401 if rejected else 204, payload={})
+
+    mock.patch(CONTROLS, callback=reject_old_token, repeat=True)
+
+    assert await asyncio.gather(*[
+        client.async_set_smart_charging(pod(), enabled=True) for _ in range(3)
+    ]) == [True, True, True]
+    assert posts(mock, REFRESH) == 1
+
+
+async def test_rejected_credentials_after_a_401_do_not_trigger_a_403_fallback(mock, client):
+    mock.put(LEGACY, **UNAUTHORIZED)
+    mock.post(REFRESH, status=403, payload={"error": {"message": "USER_DISABLED"}})
+    mock.post(SIGN_IN, status=403, payload={"error": {"message": "USER_DISABLED"}})
+
+    with pytest.raises(AuthError):
+        await client.async_set_charge_override(pod(), hours=1)
+
+    assert not any("charge-overrides" in str(key[1]) for key in mock.requests)

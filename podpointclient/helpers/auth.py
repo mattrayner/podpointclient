@@ -86,6 +86,15 @@ class Auth():
                 return True
             return await self._async_update_session()
 
+    async def async_replace_rejected_token(self, rejected_token: Optional[str]) -> None:
+        """Get a new access token, after Pod Point rejected the one that was sent."""
+        async with self._token_lock:
+            # A different token means that another request has already replaced it
+            if self.access_token == rejected_token:
+                self.access_token_expiry = None
+            if not self.check_access_token():
+                await self._async_update_session()
+
     async def _async_update_session(self) -> bool:
         try:
             _LOGGER.debug('Updating access token')
