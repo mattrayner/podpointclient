@@ -733,15 +733,23 @@ class PodPointClient:
         if not pod.ppid:
             return False
 
+        desired = "ACTIVE" if enabled else "INACTIVE"
         await self._signing_in(self.auth.async_update_access_token())
-        response = await self._request(
-            "patch",
-            url=self._url_from_path(
-                path=f"{DELEGATED_CONTROLS}/{path_segment(pod.ppid)}",
-                base=MOBILE_API_BASE_URL,
-            ),
-            body={"status": "ACTIVE" if enabled else "INACTIVE"},
-        )
+        try:
+            response = await self._request(
+                "patch",
+                url=self._url_from_path(
+                    path=f"{DELEGATED_CONTROLS}/{path_segment(pod.ppid)}",
+                    base=MOBILE_API_BASE_URL,
+                ),
+                body={"status": desired},
+            )
+        except APIError as exception:
+            # Pod Point returns 400 if smart charging is already in the requested state
+            if _is_rejection(exception, 400):
+                if await self.async_get_smart_charging_status(pod) == desired:
+                    return True
+            raise
         # The body is not needed, so give the connection back
         response.release()
         return response.status in (200, 204)

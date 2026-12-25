@@ -324,3 +324,22 @@ async def test_get_override_only_falls_back_when_refused(client, pod, response, 
         m.get(LEGACY, **response)
         with pytest.raises(error):
             await client.async_get_charge_override(pod)
+
+
+@pytest.mark.parametrize("enabled,status", [(False, "INACTIVE"), (True, "ACTIVE")])
+async def test_set_smart_charging_succeeds_when_already_in_desired_state(
+    client, pod_home, enabled, status
+):
+    with aioresponses() as m:
+        m.patch(CONTROLS, status=400, payload={"message": "Request failed with status code 400"})
+        m.get(CONTROLS, status=200, payload={"status": status})
+        assert await client.async_set_smart_charging(pod_home, enabled) is True
+
+
+async def test_set_smart_charging_raises_400_when_state_does_not_match(client, pod_home):
+    with aioresponses() as m:
+        m.patch(CONTROLS, status=400, payload={"message": "Request failed with status code 400"})
+        m.get(CONTROLS, status=200, payload={"status": "ACTIVE"})
+        with pytest.raises(APIError) as exc_info:
+            await client.async_set_smart_charging(pod_home, False)
+        assert exc_info.value.status == 400
