@@ -241,3 +241,18 @@ async def test_api_error_is_not_reported_as_unexpected(caplog):
         await APIWrapper(session).get("https://google.com/api/v1/test", headers={})
 
   assert "Something really wrong happened" not in caplog.text
+
+
+async def test_get_does_not_follow_redirects():
+  async with aiohttp.ClientSession() as session:
+    with aioresponses() as m:
+      m.get(
+        "https://example.com/a",
+        status=307,
+        headers={"Location": "https://evil.example/b"},
+      )
+      with pytest.raises(APIError):
+        await APIWrapper(session).get("https://example.com/a", headers={"Authorization": "Bearer secret"})
+      assert {url.host for _, url in m.requests} == {"example.com"}
+      calls = m.requests[("GET", aiohttp.client.URL("https://example.com/a"))]
+      assert calls[0].kwargs["allow_redirects"] is False

@@ -220,7 +220,9 @@ async def test_auth_json_error():
             with pytest.raises(APIError) as exc_info:   
                 await auth.async_update_access_token()
 
-            assert "Error processing access token response (200). 'id_token' not found in json." in str(exc_info.value)
+            assert "Error processing access token response (200). (KeyError)" in str(exc_info.value)
+            assert "id_token" not in str(exc_info.value)
+            assert exc_info.value.__cause__ is None
             assert not isinstance(exc_info.value, AuthError)
             assert exc_info.value.status == 200
 
@@ -243,7 +245,9 @@ async def test_auth_json_error():
             with pytest.raises(APIError) as exc_info:   
                 await auth.async_update_access_token()
 
-            assert "Error processing access token response (200). When calculating expiry date, got: invalid literal for int() with base 10: 'F14A3'." in str(exc_info.value)
+            assert "Error processing access token response (200). (ValueError)" in str(exc_info.value)
+            assert "F14A3" not in str(exc_info.value)
+            assert exc_info.value.__cause__ is None
             assert not isinstance(exc_info.value, AuthError)
             assert exc_info.value.status == 200
 
@@ -295,7 +299,9 @@ async def test_session_json_error():
             with pytest.raises(APIError) as exc_info:   
                 await auth.async_update_access_token()
 
-            assert "Error processing session response (200). Unable to find key: 'id' within json." in str(exc_info.value)
+            assert "Error processing session response (200). (KeyError)" in str(exc_info.value)
+            assert "'id'" not in str(exc_info.value)
+            assert exc_info.value.__cause__ is None
             assert not isinstance(exc_info.value, SessionError)
             assert exc_info.value.status == 200
 
@@ -483,7 +489,8 @@ async def test_error_response_body_logged_with_http_debug(caplog):
                 with pytest.raises(APIError, match=r"\(201\) - <non-JSON body omitted"):
                     await auth.async_update_access_token()
 
-            assert "Non-JSON error body (application/json): debug body" in caplog.messages
+            assert "Non-JSON error body (application/json): <non-JSON body omitted, 10 characters>" in caplog.messages
+            assert "debug body" not in caplog.text
 
 
 def _token(refresh_token):

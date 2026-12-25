@@ -20,7 +20,7 @@ MAX_RETRY_AFTER = 3600
 # The statuses which mean that sign in or session creation rejected the credentials
 REJECTION_STATUSES = (400, 401, 403, 422)
 
-_LOGGER: logging.Logger = logging.getLogger(__package__)
+_LOGGER: logging.Logger = logging.getLogger(__name__)
 
 
 def _retry_after(value: Any) -> Optional[float]:
@@ -49,13 +49,17 @@ class APIWrapper:
     """Wrapper around calls to the pod point API"""
     def __init__(
         self,
-        session: aiohttp.ClientSession,
+        session: Optional[aiohttp.ClientSession] = None,
         timeout: Optional[float] = TIMEOUT,
         http_debug: bool = False
     ) -> None:
         self._timeout: Optional[float] = timeout
         self._http_debug: bool = http_debug
-        self._session: aiohttp.ClientSession = session
+        self._session: Optional[aiohttp.ClientSession] = session
+
+    def set_session(self, session: aiohttp.ClientSession) -> None:
+        """Attach an HTTP session to this wrapper."""
+        self._session = session
 
     async def get(
         self,
@@ -169,17 +173,28 @@ class APIWrapper:
             start_time = time.time()
             _LOGGER.debug("%s %s", method.upper(), redact_text(url))
 
+            if method not in ("get", "put", "post", "patch", "delete"):
+                raise ValueError(f'Method \'{method}\' not supported')
+
+            session = self._session
+            if session is None:
+                raise RuntimeError("HTTP session is not initialised")
+
             response: Optional[aiohttp.ClientResponse] = None
 
-            # Writes never follow redirects, as a 307 or 308 would send the body,
-            # which can hold credentials, to wherever it points
+            # Requests never follow redirects, as a 3xx would leak Authorization
+            # headers or body credentials to another host
             if method == "get":
-                response = await self._session.get(
-                    url, headers=headers, params=params, timeout=timeout
+                response = await session.get(
+                    url,
+                    headers=headers,
+                    params=params,
+                    timeout=timeout,
+                    allow_redirects=False,
                 )
 
             elif method == "put":
-                response = await self._session.put(
+                response = await session.put(
                     url,
                     headers=headers,
                     params=params,
@@ -190,7 +205,7 @@ class APIWrapper:
 
             elif method == "post":
                 if isinstance(data, str):
-                    response = await self._session.post(
+                    response = await session.post(
                         url,
                         headers=headers,
                         params=params,
@@ -199,7 +214,7 @@ class APIWrapper:
                         allow_redirects=False
                     )
                 else:
-                    response = await self._session.post(
+                    response = await session.post(
                         url,
                         headers=headers,
                         params=params,
@@ -209,7 +224,7 @@ class APIWrapper:
                     )
 
             elif method == "patch":
-                response = await self._session.patch(
+                response = await session.patch(
                     url,
                     headers=headers,
                     params=params,
@@ -219,16 +234,13 @@ class APIWrapper:
                 )
 
             elif method == "delete":
-                response = await self._session.delete(
+                response = await session.delete(
                     url,
                     headers=headers,
                     params=params,
                     timeout=timeout,
                     allow_redirects=False
                 )
-
-            else:
-                raise ValueError(f'Method \'{method}\' not supported')
 
             if response is None:
                 raise APIError(

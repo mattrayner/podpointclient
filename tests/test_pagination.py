@@ -98,15 +98,35 @@ async def test_single_page_methods_return_lists(client, kind):
 
 
 @pytest.mark.parametrize("unreadable_page", [1, 2])
-@pytest.mark.parametrize("page_count", [3, None])
-async def test_one_unreadable_charge_alone_on_a_page(client, unreadable_page, page_count):
-    pages = [body("charges", [1, 2], page_count), body("charges", [3, 4], page_count),
-             body("charges", [5], page_count)]
+async def test_one_unreadable_charge_alone_on_a_page(client, unreadable_page):
+    pages = [body("charges", [1, 2], 3), body("charges", [3, 4], 3),
+             body("charges", [5], 3)]
     pages[unreadable_page - 1]["charges"] = [{"id": 9, "location": "x"}, {"pod": 5}]
     pages[2]["charges"] = [{"pod": 5}]
 
     expected = [3, 4] if unreadable_page == 1 else [1, 2]
     assert await get_all(client, "charges", pages) == expected
+
+
+async def test_unreadable_page_without_page_count_stops_immediately(client):
+    fetch = AsyncMock(return_value=([], 500, None, True))
+    with pytest.raises(APIError, match="Unable to read any"):
+        await client._async_get_all(fetch, page_size=50)
+    assert fetch.await_count == 1
+
+
+@pytest.mark.parametrize("bad_id", [{}, [], True])
+async def test_unhashable_or_bool_charge_id_is_skipped_and_does_not_crash(client, bad_id):
+    pages = [{"charges": [{"id": bad_id}, {"id": 1}]}, {"charges": []}]
+    assert await get_all(client, "charges", pages) == [1]
+
+
+@pytest.mark.parametrize("bad_id", [{}, [], True])
+async def test_unhashable_or_bool_pod_id_raises_api_error(client, bad_id):
+    with aioresponses() as m:
+        m.get(url("pods", 1), payload={"pods": [{"id": bad_id}]})
+        with pytest.raises(APIError):
+            await client.async_get_all_pods(perpage=2)
 
 
 async def test_no_readable_charge_on_any_page_is_an_error(client):

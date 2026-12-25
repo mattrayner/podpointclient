@@ -4,7 +4,7 @@ import asyncio
 import logging
 import time
 from datetime import datetime, timedelta, timezone
-from typing import Any, Callable, Dict, NoReturn, Optional, Tuple, Union
+from typing import Any, Awaitable, Callable, Dict, NoReturn, Optional, Tuple, Union
 from urllib.parse import urlencode
 
 import aiohttp
@@ -22,7 +22,7 @@ from .functions import HEADERS, async_read_json, is_temporary_error
 from .api_wrapper import APIWrapper, TIMEOUT
 from .redact import debug_error_body, redact_body
 
-_LOGGER: logging.Logger = logging.getLogger(__package__)
+_LOGGER: logging.Logger = logging.getLogger(__name__)
 
 # Seconds before the real expiry at which an access token is replaced
 EXPIRY_MARGIN = 60
@@ -35,11 +35,12 @@ class Auth():
         self,
         email: str,
         password: str,
-        session: aiohttp.ClientSession,
+        session: Optional[aiohttp.ClientSession] = None,
         http_debug: Optional[bool] = None,
         refresh_token: Optional[str] = None,
         on_refresh_token: Optional[Callable[[str], None]] = None,
         timeout: Optional[float] = TIMEOUT,
+        ensure_session: Optional[Callable[[], Awaitable[aiohttp.ClientSession]]] = None,
     ) -> None:
         self.email: str = email
         self.password: str = password
@@ -57,10 +58,25 @@ class Auth():
         self.session: Optional[Session] = None
         # A token still waiting for its first session, with what it was made from
         self._awaiting_session: Optional[Tuple[datetime, Tuple[Optional[str], ...]]] = None
-        self._session: aiohttp.ClientSession = session
+        self._session: Optional[aiohttp.ClientSession] = session
+        self._ensure_session: Optional[Callable[[], Awaitable[aiohttp.ClientSession]]] = ensure_session
         self._timeout: Optional[float] = timeout
         self._api_wrapper: APIWrapper = APIWrapper(session=self._session, timeout=timeout)
         self._http_debug: bool = http_debug if http_debug is not None else False
+
+    def set_session(self, session: aiohttp.ClientSession) -> None:
+        """Attach an HTTP session to Auth and its API wrapper."""
+        self._session = session
+        self._api_wrapper.set_session(session)
+
+    async def _async_ensure_session(self) -> aiohttp.ClientSession:
+        session = self._session
+        if session is None:
+            if self._ensure_session is None:
+                raise RuntimeError("HTTP session is not initialised")
+            session = await self._ensure_session()
+            self.set_session(session)
+        return session
 
     @property
     def user_id(self) -> Optional[str]:
@@ -137,11 +153,12 @@ class Auth():
                 )
 
                 self._report_refresh_token()
+            http_session = await self._async_ensure_session()
             session = Session(
                 email=self.email,
                 password=self.password,
                 access_token=self.access_token,
-                session=self._session,
+                session=http_session,
                 http_debug=self._http_debug,
                 timeout=self._timeout
             )
@@ -215,8 +232,9 @@ class Auth():
         body: Union[str, Dict[str, Any]]
         response: Optional[aiohttp.ClientResponse] = None
         try:
+            http_session = await self._async_ensure_session()
             wrapper = APIWrapper(
-                session=self._session, timeout=self._timeout, http_debug=self._http_debug
+                session=http_session, timeout=self._timeout, http_debug=self._http_debug
             )
 
             if refresh:
@@ -276,16 +294,16 @@ class Auth():
             status = response.status if response is not None else None
             raise APIError(
                 f"Error processing access token response ({status}). "
-                f"{exception} not found in json.",
+                f"({type(exception).__name__})",
                 status=status
-            ) from exception
+            ) from None
         except (TypeError, ValueError) as exception:
             status = response.status if response is not None else None
             raise APIError(
-                f"Error processing access token response ({status}). \
-When calculating expiry date, got: {exception}.",
+                f"Error processing access token response ({status}). "
+                f"({type(exception).__name__})",
                 status=status
-            ) from exception
+            ) from None
         except APIError as exception:
             raise exception
 
@@ -359,7 +377,8 @@ When calculating expiry date, got: {exception}.",
     async def _mfa_request(self, url: str, body: Dict[str, Any]) -> Dict[str, Any]:
         # MFA request and response bodies contain one-time credentials.
         try:
-            async with self._session.post(
+            session = await self._async_ensure_session()
+            async with session.post(
                 url,
                 json=body,
                 timeout=aiohttp.ClientTimeout(total=self._timeout),

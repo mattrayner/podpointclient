@@ -69,6 +69,34 @@ def test_wrong_shape_raises_api_error(build, response):
     assert SECRET not in str(error.value)
 
 
+@pytest.mark.parametrize("build,response", [
+    (PodFactory().build_pods, [SECRET]),
+    (PodFactory().build_pods, {"pods": {"id": SECRET}}),
+    (ChargeFactory().build_charges, {"charges": SECRET}),
+    (FirmwareFactory().build_firmwares, {"data": {"serialNumber": SECRET}}),
+    (UserFactory().build_user, [SECRET]),
+    (UserFactory().build_user, {"users": [SECRET]}),
+    (UserFactory().build_user, {"users": {"account": [SECRET]}}),
+    (ChargeOverrideFactory().build_charge_override, [SECRET]),
+    (ConnectivityStatusFactory().build_connectivity_status, [SECRET]),
+    (ConnectivityStatusFactory().build_connectivity_status, {"evses": {"id": SECRET}}),
+])
+def test_wrong_shape_propagates_status(build, response):
+    with pytest.raises(APIError) as error:
+        build(response, status=200)
+
+    assert error.value.status == 200
+
+
+@pytest.mark.parametrize("bad_id", [{}, [], True])
+def test_unhashable_or_bool_ids_are_rejected(bad_id):
+    items = ChargeFactory().build_charges({"charges": [{"id": bad_id}, {"id": 1}]})
+    assert [item.id for item in items] == [1]
+
+    with pytest.raises(APIError):
+        PodFactory().build_pods({"pods": [{"id": bad_id}]})
+
+
 def test_no_readable_items_is_an_error():
     """Having no readable pods is not the same as an account having no pods"""
     with pytest.raises(APIError, match="Unable to read any charge"):

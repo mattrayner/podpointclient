@@ -18,12 +18,15 @@ class ChargeDurationFormat:
 class Charge:
     """Representation of a Charge from pod point"""
     def __init__(self, data: Dict[str, Any]) -> None:
-        self.id: Optional[int]             = data.get('id', None)
+        raw_id = data.get('id', None)
+        if raw_id is not None and (isinstance(raw_id, bool) or not isinstance(raw_id, int)):
+            raise TypeError("Charge id must be an int")
+        self.id: Optional[int]             = raw_id
         self.kwh_used: Optional[float]     = data.get('kwh_used', 0.0)
         self.duration: Optional[int]       = data.get('duration', 0)
         self.starts_at: Optional[datetime] = lazy_convert_to_datetime(data.get('starts_at', None))
         self.ends_at: Optional[datetime]   = lazy_convert_to_datetime(data.get('ends_at', None))
-        self.energy_cost: Optional[int]    = data.get('energy_cost', 0)
+        self.energy_cost: Optional[int]    = data.get('energy_cost', None)
 
         charging_duration_data = data.get('charging_duration') or {}
         self.charging_duration = self.ChargingDuration(

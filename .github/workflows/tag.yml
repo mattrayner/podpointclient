@@ -18,9 +18,11 @@ jobs:
         python-version: ["3.11", "3.12", "3.13", "3.14", "3.15"]
     steps:
       - name: Check out code from GitHub
-        uses: "actions/checkout@v7"
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - name: Setup Python
-        uses: "actions/setup-python@v7"
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
       - name: Install requirements
@@ -47,7 +49,7 @@ jobs:
             -p no:sugar \
             tests
       - name: Archive code coverage results
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: code-coverage-report-${{ matrix.python-version }}
           path: htmlcov/*
@@ -57,11 +59,12 @@ jobs:
     name: Build
     steps:
       - name: Check out code from GitHub
-        uses: "actions/checkout@v7"
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0 # the history of main is needed below
+          persist-credentials: false
       - name: Setup Python
-        uses: "actions/setup-python@v7"
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.13"
       - name: Check the tag matches the package version
@@ -82,7 +85,7 @@ jobs:
           python3 -m pip install -r requirements_build.txt
           python3 -m build
       - name: Upload release package
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: dist
           path: dist/*
@@ -97,7 +100,7 @@ jobs:
       id-token: write # PyPI trusted publishing
     steps:
       - name: Download release package
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: dist
           path: dist

@@ -74,7 +74,9 @@ async def test_session_json_error():
             with pytest.raises(APIError) as exc_info:   
                 await session.create()
 
-            assert "Error processing session response (200). Unable to find key: 'id' within json." in str(exc_info.value)
+            assert "Error processing session response (200). (KeyError)" in str(exc_info.value)
+            assert "'id'" not in str(exc_info.value)
+            assert exc_info.value.__cause__ is None
             assert not isinstance(exc_info.value, SessionError)
             assert exc_info.value.status == 200
 

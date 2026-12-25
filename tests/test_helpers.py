@@ -1,7 +1,7 @@
 import pytest
 from re import X
 from datetime import datetime, timezone, timedelta
-import pytz
+from zoneinfo import ZoneInfo
 from podpointclient.helpers.functions import auth_headers, is_temporary_error, lazy_convert_to_datetime, lazy_iso_format_datetime
 import logging
 
@@ -15,7 +15,10 @@ def test_lazy_convert_to_datetime(caplog):
     caplog.set_level(logging.WARNING)
     caplog.clear()
     assert lazy_convert_to_datetime("Break Me") is None
-    assert caplog.record_tuples == [("podpointclient.helpers", logging.WARNING, "Tried to convert 'Break Me' to datetime but got: Invalid isoformat string: 'Break Me'")]
+    assert caplog.record_tuples == [
+        ("podpointclient.helpers.functions", logging.WARNING, "Could not parse datetime (ValueError)")
+    ]
+    assert "Break Me" not in caplog.text
 
     # Unsupported data types
     assert lazy_convert_to_datetime(None) is None
@@ -23,11 +26,11 @@ def test_lazy_convert_to_datetime(caplog):
     assert lazy_convert_to_datetime(False) is None
     assert lazy_convert_to_datetime({}) is None
 
-    ams = pytz.timezone("Europe/Amsterdam")
+    ams = ZoneInfo("Europe/Amsterdam")
 
     # Successful conversions
     assert lazy_convert_to_datetime("2022-01-25T09:00:00+00:00:00") == datetime(2022,1,25,9,0,0, tzinfo=timezone.utc)
-    assert lazy_convert_to_datetime("2022-01-25T09:00:00+01:00:00") == ams.localize(datetime(2022,1,25,9,0,0))
+    assert lazy_convert_to_datetime("2022-01-25T09:00:00+01:00:00") == datetime(2022,1,25,9,0,0, tzinfo=ams)
     assert lazy_convert_to_datetime("2022-01-25T09:00:00Z") == datetime(2022,1,25,9,0,0, tzinfo=timezone.utc)
 
 def test_lazy_iso_format_datetime():

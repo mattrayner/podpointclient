@@ -6,7 +6,6 @@ import podpointclient
 from podpointclient.pod import Pod, Socket, StatusKeyName, StatusName, Firmware
 import json
 from datetime import datetime, timezone, timedelta
-import pytz
 import pytest
 from freezegun import freeze_time
 from podpointclient.charge_mode import ChargeMode
