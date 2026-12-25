@@ -310,7 +310,7 @@ Received a None response when querying."
     ) -> NoReturn:
         status = response.status
         content_type = getattr(response, "content_type", None)
-        body = await response.text()
+        body = await response.text(errors="replace")
 
         if self._http_debug:
             _LOGGER.debug(debug_error_body(body, content_type))

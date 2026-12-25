@@ -222,7 +222,7 @@ class PodPointClient:
             return True
 
         try:
-            text = redact_body(await response.text())
+            text = redact_body(await response.text(errors="replace"))
         except (aiohttp.ClientError, asyncio.TimeoutError) as exception:
             text = f"(unreadable body: {redact_text(repr(exception))})"
         _LOGGER.warning(

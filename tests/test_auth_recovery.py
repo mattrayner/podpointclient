@@ -184,6 +184,21 @@ async def test_a_failed_sign_in_is_not_the_endpoints_rejection(method, http_meth
     assert exc_info.value.status is None
 
 
+@pytest.mark.parametrize("url", [SIGN_IN, CONTROLS])
+async def test_a_blocked_page_which_is_not_utf_8(mock, client, url):
+    page = {"status": 403, "body": b"<html>Acc\xe8s refus\xe9</html>", "content_type": "text/html"}
+    if url == SIGN_IN:
+        mock._matches.clear()
+        mock.post(url, **page)
+    else:
+        mock.get(url, **page)
+
+    with pytest.raises(ApiServerError) as exc_info:
+        await client.async_get_smart_charging_status(pod())
+
+    assert exc_info.value.status == 403
+
+
 async def test_rejected_credentials_after_a_401_do_not_trigger_a_403_fallback(mock, client):
     mock.put(LEGACY, **UNAUTHORIZED)
     mock.post(REFRESH, status=403, payload={"error": {"message": "USER_DISABLED"}})

@@ -199,6 +199,7 @@ class Auth():
         expires_in_response = 'expiresIn'
 
         body: Union[str, Dict[str, Any]]
+        response: Optional[aiohttp.ClientResponse] = None
         try:
             wrapper = APIWrapper(
                 session=self._session, timeout=self._timeout, http_debug=self._http_debug
@@ -258,16 +259,18 @@ class Auth():
             raise exception
         # The credentials were accepted, so a malformed response is not an AuthError
         except KeyError as exception:
+            status = response.status if response is not None else None
             raise APIError(
-                f"Error processing access token response ({response.status}). "
+                f"Error processing access token response ({status}). "
                 f"{exception} not found in json.",
-                status=response.status
+                status=status
             ) from exception
         except (TypeError, ValueError) as exception:
+            status = response.status if response is not None else None
             raise APIError(
-                f"Error processing access token response ({response.status}). \
+                f"Error processing access token response ({status}). \
 When calculating expiry date, got: {exception}.",
-                status=response.status
+                status=status
             ) from exception
         except APIError as exception:
             raise exception
@@ -370,7 +373,7 @@ When calculating expiry date, got: {exception}.",
 
     async def __handle_response_error(self, response: aiohttp.ClientResponse) -> NoReturn:
         status = response.status
-        body = await response.text()
+        body = await response.text(errors="replace")
 
         if self._http_debug:
             _LOGGER.debug(debug_error_body(body, getattr(response, "content_type", None)))
