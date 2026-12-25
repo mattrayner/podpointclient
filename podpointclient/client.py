@@ -76,6 +76,7 @@ class PodPointClient:
         http_debug: Optional[bool] = None,
         refresh_token: Optional[str] = None,
         on_refresh_token: Optional[Callable[[str], None]] = None,
+        timeout: Optional[float] = TIMEOUT,
     ) -> None:
         """Pod Point API Client."""
         self.email = username
@@ -91,8 +92,11 @@ class PodPointClient:
             http_debug=self._http_debug,
             refresh_token=refresh_token,
             on_refresh_token=on_refresh_token,
+            timeout=timeout,
         )
-        self.api_wrapper = APIWrapper(session=self._session, http_debug=self._http_debug)
+        self.api_wrapper = APIWrapper(
+            session=self._session, timeout=timeout, http_debug=self._http_debug
+        )
         self.include_timestamp = include_timestamp
 
     async def async_close(self) -> None:

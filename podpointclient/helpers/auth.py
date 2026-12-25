@@ -18,7 +18,7 @@ from ..endpoints import (
     MFA_START, MFA_FINALIZE,
 )
 from .functions import HEADERS, async_read_json, is_temporary_error
-from .api_wrapper import APIWrapper
+from .api_wrapper import APIWrapper, TIMEOUT
 from .redact import debug_error_body, redact_body
 
 _LOGGER: logging.Logger = logging.getLogger(__package__)
@@ -36,6 +36,7 @@ class Auth():
         http_debug: Optional[bool] = None,
         refresh_token: Optional[str] = None,
         on_refresh_token: Optional[Callable[[str], None]] = None,
+        timeout: Optional[float] = TIMEOUT,
     ) -> None:
         self.email: str = email
         self.password: str = password
@@ -52,7 +53,8 @@ class Auth():
         # A token still waiting for its first session, with what it was made from
         self._awaiting_session: Optional[Tuple[datetime, Tuple[Optional[str], ...]]] = None
         self._session: aiohttp.ClientSession = session
-        self._api_wrapper: APIWrapper = APIWrapper(session=self._session)
+        self._timeout: Optional[float] = timeout
+        self._api_wrapper: APIWrapper = APIWrapper(session=self._session, timeout=timeout)
         self._http_debug: bool = http_debug if http_debug is not None else False
 
     @property
@@ -126,7 +128,8 @@ class Auth():
                 password=self.password,
                 access_token=self.access_token,
                 session=self._session,
-                http_debug=self._http_debug
+                http_debug=self._http_debug,
+                timeout=self._timeout
             )
             try:
                 session_created = await session.create()
@@ -197,7 +200,9 @@ class Auth():
 
         body: Union[str, Dict[str, Any]]
         try:
-            wrapper = APIWrapper(session=self._session, http_debug=self._http_debug)
+            wrapper = APIWrapper(
+                session=self._session, timeout=self._timeout, http_debug=self._http_debug
+            )
 
             if refresh:
                 _LOGGER.debug('Refreshing access token')
@@ -340,7 +345,7 @@ When calculating expiry date, got: {exception}.",
             async with self._session.post(
                 url,
                 json=body,
-                timeout=aiohttp.ClientTimeout(total=10),
+                timeout=aiohttp.ClientTimeout(total=self._timeout),
                 allow_redirects=False,
             ) as response:
                 # Rate limiting and server errors are worth retrying, whatever the body

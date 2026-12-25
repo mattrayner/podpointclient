@@ -285,3 +285,14 @@ async def test_retry_after_as_a_date():
                 await APIWrapper(session).get("https://example.com/", headers={})
 
     assert 80 < exc_info.value.retry_after <= 90
+
+
+@pytest.mark.parametrize("kwargs,expected", [({}, 10), ({"timeout": 25}, 25)])
+async def test_timeout_is_used_for_every_request(mock, kwargs, expected):
+    mock.get(CONTROLS, payload={"status": "ACTIVE"})
+    async with aiohttp.ClientSession() as session:
+        client = PodPointClient(EMAIL, PASSWORD, session=session, **kwargs)
+        await client.async_get_smart_charging_status(pod())
+
+    totals = [call.kwargs["timeout"].total for calls in mock.requests.values() for call in calls]
+    assert totals == [expected] * 3
