@@ -717,7 +717,7 @@ class PodPointClient:
         if not pod.ppid:
             return False
 
-        await self.auth.async_update_access_token()
+        await self._signing_in(self.auth.async_update_access_token())
         response = await self._request(
             "patch",
             url=self._url_from_path(
@@ -850,7 +850,7 @@ class PodPointClient:
 
     async def _request(self, method: str, **kwargs: Any) -> aiohttp.ClientResponse:
         """Make an authenticated request, replacing a rejected access token once"""
-        await self.auth.async_update_access_token()
+        await self._signing_in(self.auth.async_update_access_token())
         token = self.auth.access_token
         send: Callable[..., Awaitable[aiohttp.ClientResponse]] = getattr(self.api_wrapper, method)
 
@@ -861,10 +861,20 @@ class PodPointClient:
             if exception.status != 401 or isinstance(exception, ApiConnectionError):
                 raise
 
-        await self.auth.async_replace_rejected_token(token)
+        await self._signing_in(self.auth.async_replace_rejected_token(token))
         return await send(
             headers=auth_headers(access_token=self.auth.access_token), **kwargs
         )
+
+    @staticmethod
+    async def _signing_in(attempt: Awaitable[Any]) -> None:
+        """Await a sign in, so that its status is not taken for the endpoint's own"""
+        try:
+            await attempt
+        except (ApiConnectionError, AuthError, SessionError):
+            raise
+        except APIError as exception:
+            raise APIError(f"Unable to sign in - {exception}") from exception
 
     def _url_from_path(self, path: str, base: str = API_BASE_URL) -> str:
         """Given a path, return a complete API URL"""

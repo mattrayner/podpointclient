@@ -161,6 +161,29 @@ async def test_concurrent_rejections_refresh_once(mock, client):
     assert posts(mock, REFRESH) == 1
 
 
+@pytest.mark.parametrize("method,http_method,url", [
+    ("async_delete_charge_override", "delete", LEGACY),
+    ("async_get_charger_charge_overrides", "get",
+     f"{MOBILE_API_BASE_URL}/chargers/{PPID}/charge-overrides"),
+    ("async_get_smart_charging_status", "get", CONTROLS),
+])
+async def test_a_failed_sign_in_is_not_the_endpoints_rejection(method, http_method, url):
+    with aioresponses() as m:
+        m.post(SIGN_IN, payload=sign_in_payload())
+        m.post(SESSION, payload=SESSION_OK)
+        m.post(REFRESH, payload=refresh_payload())
+        # There is no session to be found for the new token
+        m.post(SESSION, status=404, payload={})
+        getattr(m, http_method)(url, **UNAUTHORIZED)
+
+        async with aiohttp.ClientSession() as session:
+            client = PodPointClient(EMAIL, PASSWORD, session=session)
+            with pytest.raises(APIError, match="Unable to sign in") as exc_info:
+                await getattr(client, method)(pod())
+
+    assert exc_info.value.status is None
+
+
 async def test_rejected_credentials_after_a_401_do_not_trigger_a_403_fallback(mock, client):
     mock.put(LEGACY, **UNAUTHORIZED)
     mock.post(REFRESH, status=403, payload={"error": {"message": "USER_DISABLED"}})
