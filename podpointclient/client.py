@@ -66,9 +66,9 @@ def _is_rejection(exception: APIError, *statuses: int) -> bool:
 
 _Result = TypeVar("_Result")
 _Item = TypeVar("_Item", Pod, Charge)
-# The objects on a page, how many entries it held (None if it had no list), and the
-# total number of pages if the response said
-_Page = Tuple[List[_Item], Optional[int], Optional[int]]
+# The objects on a page, how many entries it held (None if it had no list), the
+# total number of pages if the response said, and whether any entry was skipped
+_Page = Tuple[List[_Item], Optional[int], Optional[int], bool]
 
 def _page(items: List[_Item], response: Optional[Dict[str, Any]], key: str) -> "_Page[_Item]":
     """Describe a page of results, for reading every page"""
@@ -82,6 +82,7 @@ def _page(items: List[_Item], response: Optional[Dict[str, Any]], key: str) -> "
         items,
         len(raw_items) if isinstance(raw_items, list) else None,
         page_count if type(page_count) is int else None,  # pylint: disable=unidiomatic-typecheck
+        isinstance(raw_items, list) and sum(item is not None for item in raw_items) > len(items),
     )
 
 class PodPointClient:
@@ -162,7 +163,7 @@ class PodPointClient:
         includes: Union[List[str], None] = None
     ) -> List[Pod]:
         """Get pods from the API"""
-        pods, _, _ = await self._async_get_pods_page(perpage=perpage, page=page, includes=includes)
+        pods, _, _, _ = await self._async_get_pods_page(perpage=perpage, page=page, includes=includes)
         return pods
 
     async def _async_get_pods_page(
@@ -249,7 +250,9 @@ class PodPointClient:
         page: Union[str, int] = 1
     ) -> List[Charge]:
         """Get charges from the API."""
-        charges, _, _ = await self._async_get_charges_page(perpage=perpage, page=page)
+        charges, _, _, skipped = await self._async_get_charges_page(perpage=perpage, page=page)
+        if skipped and not charges:
+            raise APIError("Unable to read any charge from Pod Point")
         return charges
 
     async def _async_get_charges_page(
@@ -270,7 +273,7 @@ class PodPointClient:
 
         json = await self._handle_json_response(response=response)
 
-        charges = ChargeFactory().build_charges(charge_response=json)
+        charges = ChargeFactory().build_charges(charge_response=json, require_one=False)
 
         return _page(charges, json, "charges")
 
@@ -810,9 +813,11 @@ class PodPointClient:
         items: List[_Item] = []
         seen: Set[int] = set()
         page = 1
+        any_skipped = False
 
         while True:
-            new_items, raw_count, page_count = await fetch(page)
+            new_items, raw_count, page_count, skipped = await fetch(page)
+            any_skipped = any_skipped or skipped
             if raw_count is None:
                 if page > 1:
                     raise APIError("Pod Point returned a page of results without a list")
@@ -836,9 +841,13 @@ class PodPointClient:
             if page_count is not None:
                 if page >= page_count:
                     break
-            elif not adds_ids or page_size is None or raw_count < page_size:
+            # A page with nothing readable says nothing about whether `page` was ignored
+            elif (new_items and not adds_ids) or page_size is None or raw_count < page_size:
                 break
             page += 1
+
+        if any_skipped and not items:
+            raise APIError("Unable to read any result from Pod Point")
 
         return items
 

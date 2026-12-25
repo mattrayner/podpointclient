@@ -93,3 +93,28 @@ async def test_single_page_methods_return_lists(client, kind):
         m.get(url(kind, 1), payload=body(kind, [1, None], 3))
         items = await getattr(client, f"async_get_{kind}")(perpage=2)
     assert [item.id for item in items] == [1]
+
+
+@pytest.mark.parametrize("unreadable_page", [1, 2])
+@pytest.mark.parametrize("page_count", [3, None])
+async def test_one_unreadable_charge_alone_on_a_page(client, unreadable_page, page_count):
+    pages = [body("charges", [1, 2], page_count), body("charges", [3, 4], page_count),
+             body("charges", [5], page_count)]
+    pages[unreadable_page - 1]["charges"] = [{"id": 9, "location": "x"}, {"pod": 5}]
+    pages[2]["charges"] = [{"pod": 5}]
+
+    expected = [3, 4] if unreadable_page == 1 else [1, 2]
+    assert await get_all(client, "charges", pages) == expected
+
+
+async def test_no_readable_charge_on_any_page_is_an_error(client):
+    pages = [{"charges": [{"pod": 5}], "meta": {"pagination": {"page_count": 2}}}] * 2
+    with pytest.raises(APIError, match="Unable to read any"):
+        await get_all(client, "charges", pages)
+
+
+async def test_a_single_page_with_no_readable_charge_is_an_error(client):
+    with aioresponses() as m:
+        m.get(url("charges", 1), payload={"charges": [{"pod": 5}]})
+        with pytest.raises(APIError, match="Unable to read any charge"):
+            await client.async_get_charges(perpage=2)

@@ -164,11 +164,13 @@ _Built = TypeVar("_Built")
 def build_each(
     build: Callable[[Any], _Built],
     items: Iterable[Any],
-    item_type: str
+    item_type: str,
+    require_one: bool = True
 ) -> List[_Built]:
     """Build an object for each item which is not null, skipping any which cannot be read.
 
-    Raises an APIError if none of them can be, as that is not the same as having none."""
+    Raises an APIError if none of them can be, as that is not the same as having none,
+    unless require_one is False because the caller checks that itself."""
     built: List[_Built] = []
     skipped = False
     for item in items:
@@ -182,6 +184,6 @@ def build_each(
             _LOGGER.warning(
                 "Skipping a %s which could not be read (%s)", item_type, type(error).__name__
             )
-    if skipped and not built:
+    if require_one and skipped and not built:
         raise APIError(f"Unable to read any {item_type} from Pod Point")
     return built

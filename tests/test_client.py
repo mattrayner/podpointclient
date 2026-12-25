@@ -1088,7 +1088,7 @@ async def test_get_all_accepts_a_string_perpage(method, perpage):
         client = PodPointClient(username="1233", password="1234", session=session)
 
         item = Mock(id=1)
-        page = AsyncMock(return_value=([item], 1, None))
+        page = AsyncMock(return_value=([item], 1, None, False))
         with patch.object(client, f"_async_get_{method}_page", page) as get:
             assert await getattr(client, f"async_get_all_{method}")(perpage=perpage) == [item]
             assert get.await_count == 1

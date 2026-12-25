@@ -80,10 +80,15 @@ class ScheduleFactory:
 
 class ChargeFactory:
     """Factory  for creating Charge objects"""
-    def build_charges(self, charge_response: Optional[Dict[str, Any]]) -> List[Charge]:
+    def build_charges(
+        self,
+        charge_response: Optional[Dict[str, Any]],
+        require_one: bool = True
+    ) -> List[Charge]:
         """Build a list of charge objects based off of a response from pod point"""
         return build_each(
-            lambda data: Charge(data=data), _list_from(charge_response, 'charges'), 'charge'
+            lambda data: Charge(data=data), _list_from(charge_response, 'charges'), 'charge',
+            require_one=require_one
         )
 
 class ChargeOverrideFactory:
