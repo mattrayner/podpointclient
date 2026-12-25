@@ -884,6 +884,7 @@ class PodPointClient:
         seen: Set[int] = set()
         page = 1
         any_skipped = False
+        unreadable_pages = 0
 
         while True:
             new_items, raw_count, page_count, skipped = await fetch(page)
@@ -912,13 +913,13 @@ class PodPointClient:
             if page_count is not None:
                 if page >= page_count:
                     break
-            elif (
-                (not new_items and skipped)
-                or (new_items and not adds_ids)
-                or page_size is None
-                or raw_count < page_size
-            ):
+            # A page with nothing readable says nothing about whether `page` was ignored
+            elif (new_items and not adds_ids) or page_size is None or raw_count < page_size:
                 break
+            elif not new_items and skipped:
+                unreadable_pages += 1
+                if unreadable_pages > 1:
+                    raise APIError("Unable to read any result on several pages from Pod Point")
             if page >= MAX_PAGES:
                 raise APIError("Pod Point returned too many pages of results")
             page += 1
