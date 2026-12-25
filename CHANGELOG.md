@@ -15,10 +15,17 @@
 * Add `ApiTimeoutError`, a subclass of `ApiConnectionError`, raised when Pod Point do not reply in time
 * Add `ApiServerError.retry_after`, from the `Retry-After` header
 * `ChargeOverrideValidationError` is now an `APIError` as well as a `ValueError`
-* Refresh the access token and retry the request once when Pod Point reject it with a `401`
+* Refresh the access token and retry the request once when Pod Point reject it with a `401`. If the new token is rejected within five minutes too, the `401` is raised without refreshing again
+* A failure to sign in during a request raises `APIError` without a status, so it is not mistaken for the response of the endpoint being called
+* Unexpected sign-in statuses and Google API key errors raise `APIError` instead of `AuthError` or `SessionError`
 * Keep the access token when creating a session is temporarily blocked or unavailable, instead of signing in again on every call
-* Skip malformed items in responses, instead of failing the whole request
+* Skip charges, firmware and EVSEs which cannot be read, instead of failing the whole request. It still fails if none can be read, and if any pod cannot be, so that a list of pods is never incomplete
 * Use `page_count` from Pod Point when getting all pods or charges, and de-duplicate the results
+* Error pages which are not valid UTF-8 raise the usual errors, instead of `UnicodeDecodeError`
+* A timeout while reading a reply raises `ApiTimeoutError`
+* Get, set and delete charge overrides for Pod Home chargers using the charger override endpoints directly, without trying the legacy endpoint first
+* Read datetimes without an offset as UTC
+* Add `Pod.last_charge_cost`, and the `idle`, `pending` and `suspended-evse` values of `StatusKeyName`
 * Deleting a charge override which does not exist (`404`) counts as done
 * `async_set_schedule` keeps each day's times when the pod has a schedule with times for all seven days
 * `example.py` only reads from your account unless `--write` is given, and reads credentials from environment variables or prompts instead of command line arguments

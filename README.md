@@ -110,7 +110,7 @@ Error | Meaning
 `ApiTimeoutError` | *Pod Point did not reply in time. A write may still have been made* - A subclass of `ApiConnectionError`.
 `ApiServerError` | *Rate limiting (429), a server error (5xx), a `403` which is not JSON (requests being blocked) or a sign-in throttled by Google, from any call except `async_start_mfa`* - A subclass of `ApiConnectionError`, never of `AuthError`. `.retry_after` is the number of seconds to wait, from the `Retry-After` header, or `None`. Retry later.
 `ChargeOverrideValidationError` | *The duration given to `async_set_charge_override` is not valid* - Also a `ValueError`.
-`APIError` | *Anything else, such as an unexpected response* - The base class of all of these.
+`APIError` | *Anything else, such as an unexpected response or a pod which cannot be read* - The base class of all of these.
 
 ### Setting charging schedules
 
