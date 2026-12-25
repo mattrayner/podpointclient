@@ -6,7 +6,7 @@ import logging
 from socket import gaierror
 import aiohttp
 
-from ..errors import APIError, AuthError, SessionError, ApiConnectionError, ApiServerError
+from ..errors import APIError, AuthError, SessionError, ApiConnectionError, ApiTimeoutError, ApiServerError
 from .functions import is_temporary_error
 from .redact import debug_error_body, redact_body, redact_text
 
@@ -227,7 +227,7 @@ Received a None response when querying."
         except asyncio.TimeoutError as exception:
             message = redact_text(f"Timeout error fetching information from {url} - {exception}")
             # aiohttp errors can hold the request URL, so are not chained
-            raise ApiConnectionError(message) from None
+            raise ApiTimeoutError(message) from None
 
         except (KeyError, TypeError) as exception:
             _LOGGER.error(

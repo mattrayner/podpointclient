@@ -101,8 +101,15 @@ class PodPointClient:
     async def __aexit__(self, *args: object) -> None:
         await self.async_close()
 
+    async def async_sign_in(self) -> None:
+        """Sign in, raising an error if that fails. The account may have no pods."""
+        await self.auth.async_update_access_token()
+
     async def async_credentials_verified(self) -> bool:
-        """Perform a minimum call to verify we have working credentials and can get one Pod"""
+        """Perform a minimum call to verify we have working credentials and can get one Pod.
+
+        False means that the credentials work, but the account has no pods. Rejected
+        credentials raise an AuthError or SessionError."""
         await self.auth.async_update_access_token()
 
         pods = await self.async_get_pods(perpage=1, page=1, includes=[])

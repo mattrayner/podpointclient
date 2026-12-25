@@ -45,14 +45,26 @@ class ApiConnectionError(APIError):
     def __init__(self, message: object, status: Optional[int] = None) -> None:
         super().__init__(f'Connection Error: {message}', status=status)
 
+class ApiTimeoutError(ApiConnectionError):
+    """Pod Point did not reply in time. A write may still have been made."""
+
 class ApiServerError(ApiConnectionError):
     """A temporary server error, such as rate limiting (429) or a 5xx.
 
     Never an AuthError or SessionError, as the credentials may be fine. Retry later."""
-    def __init__(self, status: Optional[int], response: object) -> None:  # pylint: disable=super-init-not-called
-        APIError.__init__(self, f'Server Error ({status}) - {response}', status=status)
+    # Seconds to wait before retrying, if the response had a Retry-After header
+    retry_after: Optional[float] = None
 
-class ChargeOverrideValidationError(Exception):
-    """An error relating to connecting to pod point"""
+    def __init__(  # pylint: disable=super-init-not-called
+        self,
+        status: Optional[int],
+        response: object,
+        retry_after: Optional[float] = None
+    ) -> None:
+        APIError.__init__(self, f'Server Error ({status}) - {response}', status=status)
+        self.retry_after = retry_after
+
+class ChargeOverrideValidationError(APIError, ValueError):
+    """The duration given for a charge override is not valid"""
     def __init__(self) -> None:
         super().__init__(f'A validate error occured when processing charge override. Please ensure that an hour, minute or second value is passed and that it is > 0.')
