@@ -1,29 +1,22 @@
-from datetime import datetime, timedelta
-from podpointclient.client import PodPointClient
+"""Walk through the Pod Point client. Read-only unless --write is given."""
+import argparse
 import asyncio
-import aiohttp
+import getpass
+import logging
+import os
+import time
+from datetime import datetime, timedelta, timezone
+
+from podpointclient.client import PodPointClient
 
 
-async def main(username: str, password: str, http_debug: bool = False):
-    # Create a session, closed again when we are done
-    async with aiohttp.ClientSession() as session:
-        print(f"Logging into Pod Point with email: {username}")
-
-        # Create a client
-        client = PodPointClient(
-            username=username,
-            password=password,
-            session=session,
-            http_debug=http_debug
-        )
-
+async def main(username: str, password: str, http_debug: bool = False, write: bool = False):
+    # Create the client inside the running event loop. Its session is closed when we are done
+    async with PodPointClient(username=username, password=password, http_debug=http_debug) as client:
         # Verify credentials work
         verified = await client.async_credentials_verified()
         print(f"Credentials verified: {verified}")
         print(f"  Token expiry: {client.auth.access_token_expiry}")
-
-        print("Sleeping 2s")
-        await asyncio.sleep(2)
 
         # Get user information
         print("Getting user details")
@@ -34,64 +27,56 @@ async def main(username: str, password: str, http_debug: bool = False):
         # Get all pods for a user
         pods = await client.async_get_all_pods()
         print(f"  Found {len(pods)} pod(s).")
+        if not pods:
+            return
 
-        # Select one to update schedules for
+        # Select one to look at
         pod = pods[0]
         print(f"Selecting first pod: {pod.ppid}")
 
         # Get firmware information for the pod
-        firmwares = await client.async_get_firmware(pod=pod)
-        firmware = firmwares[0]
-        print(f"Gettnig firmware data for {pod.ppid}")
-        print(f"  Serial: {firmware.serial_number}")
-        print(f"  Update available: {firmware.update_available}")
-
-        print(f"Enabling charging for {pod.ppid}")
-        # Update schedule to disabled (allow charging at any time)
-        await client.async_set_schedule(enabled=False, pod=pod)
-
-        # Get just that pod
-        pod = await client.async_get_pod(pod_id=pod.id)
-        # Check if the schedule is disabled
-        schedule_status = pod.charge_schedules[0].is_active
-        print(f"  Schedule active: {schedule_status}")
+        print(f"Getting firmware data for {pod.ppid}")
+        for firmware in await client.async_get_firmware(pod=pod):
+            print(f"  Serial: {firmware.serial_number}")
+            print(f"  Update available: {firmware.update_available}")
 
         # Print last charge energy use
-        print(f"Getting last charge for pod {pod.ppid}")
-        charges = await client.async_get_charges(perpage=1, page=1)
-        energy_used = charges[0].kwh_used
-        print(f"  kW charged: {energy_used}")
-
-        # Set charge override
-        print(f"Setting 'Charge now' for pod {pod.ppid}")
-        override = await client.async_set_charge_override(pod=pod, hours=1)
-        print(f"  Override until: {override.ends_at}")
+        print("Getting last charge")
+        for charge in await client.async_get_charges(perpage=1, page=1):
+            print(f"  kW charged: {charge.kwh_used}")
 
         # Get charge override
-        print(f"Attempting to get charge override for pod {pod.ppid}")
+        print(f"Getting charge override for pod {pod.ppid}")
         override = await client.async_get_charge_override(pod=pod)
-        print(f"  Override ends at: {override.ends_at}")
-
-        # Delete override
-        print(f"Deleting 'Charge now' for pod {pod.ppid}")
-        await client.async_delete_charge_override(pod=pod)
-        print("  Done")
-
-        # Get charge override
-        print(f"Attempting to get charge override for pod {pod.ppid}")
-        override = await client.async_get_charge_override(pod=pod)
-        print(f"  Override removed: {override is None}")
-
+        print(f"  Override ends at: {override.ends_at if override else 'no override'}")
 
         # Get connectivity status
         print(f"Getting connectivity status for pod {pod.ppid}")
         connectivity = await client.async_get_connectivity_status(pod=pod)
-        print(f"  Connectivity status: {connectivity.evses[0].connectivity_state.connectivity_status}")
-        print(f"  Last message at: {connectivity.evses[0].connectivity_state.last_message_at}")
+        if connectivity and connectivity.evses:
+            state = connectivity.evses[0].connectivity_state
+            print(f"  Connectivity status: {state.connectivity_status}")
+            print(f"  Last message at: {state.last_message_at}")
+
+        # These change the settings of a real charger, so only run when asked to
+        if write:
+            # Update schedule to disabled (allow charging at any time)
+            print(f"Enabling charging for {pod.ppid}")
+            await client.async_set_schedule(enabled=False, pod=pod)
+
+            # Set charge override
+            print(f"Setting 'Charge now' for pod {pod.ppid}")
+            override = await client.async_set_charge_override(pod=pod, hours=1)
+            print(f"  Override until: {override.ends_at if override else 'unknown'}")
+
+            # Delete override
+            print(f"Deleting 'Charge now' for pod {pod.ppid}")
+            await client.async_delete_charge_override(pod=pod)
+            print("  Done")
 
         # Expire token and exchange a refresh
         print("Expiring token and refreshing...")
-        client.auth.access_token_expiry = datetime.now() - timedelta(minutes=10)
+        client.auth.access_token_expiry = datetime.now(timezone.utc) - timedelta(minutes=10)
         updated = await client.auth.async_update_access_token()
         print(f"  Token updated? {updated} - New expiry: {client.auth.access_token_expiry}")
 
@@ -102,27 +87,24 @@ async def main(username: str, password: str, http_debug: bool = False):
 
 
 if __name__ == "__main__":
-    import time
-    import argparse
-
-    parser = argparse.ArgumentParser(description="Run the example provided in the Readme to verify functionality.",
-                                     formatter_class=argparse.ArgumentDefaultsHelpFormatter)
-    parser.add_argument("-e", "--email", type=str, required=True, help="Pod Point email")
-    parser.add_argument("-p", "--password", type=str, required=True, help="Pod Point password")
+    parser = argparse.ArgumentParser(
+        description="Run the example provided in the Readme to verify functionality. "
+                    "Set PODPOINT_EMAIL and PODPOINT_PASSWORD, or you will be asked for them.")
     parser.add_argument("-d", "--debug", action="store_true", help="Enable HTTP debugging")
+    parser.add_argument("--write", action="store_true",
+                        help="Also change the schedule and charge override of your first charger")
     args = parser.parse_args()
-    config = vars(args)
+
+    if args.debug:
+        logging.basicConfig(level=logging.DEBUG)
 
     print("-- Pod Point client test script --")
 
+    email = os.environ.get("PODPOINT_EMAIL") or input("Pod Point email: ")
+    secret = os.environ.get("PODPOINT_PASSWORD") or getpass.getpass("Pod Point password: ")
+
     start = time.perf_counter()
-    asyncio.run(
-        main(
-            username=config['email'],
-            password=config['password'],
-            http_debug=config['debug']
-        )
-    )
+    asyncio.run(main(username=email, password=secret, http_debug=args.debug, write=args.write))
 
     print("")
     elapsed = time.perf_counter() - start
