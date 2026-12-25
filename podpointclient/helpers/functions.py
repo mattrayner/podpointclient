@@ -2,7 +2,7 @@
 from typing import Any, Callable, Dict, Iterable, List, Optional, TypeVar, cast
 import asyncio
 import logging
-from datetime import datetime
+from datetime import datetime, timezone
 from json import loads
 import re
 from urllib.parse import quote
@@ -102,7 +102,9 @@ def is_temporary_error(status: int, body: Any) -> bool:
     return bool(error_status == "RESOURCE_EXHAUSTED")
 
 def lazy_convert_to_datetime(date_string: Optional[str]) -> Optional[datetime]:
-    """Convert a string datetime representation to a time-zoned datetime object."""
+    """Convert a string datetime representation to a time-zoned datetime object.
+
+    A string without an offset is taken to be UTC."""
     if date_string is None or not isinstance(date_string, str):
         return None
 
@@ -128,6 +130,9 @@ def lazy_convert_to_datetime(date_string: Optional[str]) -> Optional[datetime]:
             redact_text(date_string),
             redact_text(error)
         )
+
+    if date_time is not None and date_time.tzinfo is None:
+        date_time = date_time.replace(tzinfo=timezone.utc)
 
     return date_time
 

@@ -41,7 +41,7 @@ def test_lazy_iso_format_datetime():
     ("2022-01-25T09:00:00+0100", "2022-01-25T09:00:00+01:00"),
     ("2022-01-25T09:00:00.5Z", "2022-01-25T09:00:00.500000+00:00"),
     ("2022-01-25T09:00:00.1234567-0530", "2022-01-25T09:00:00.123456-05:30"),
-    ("2022-01-25", "2022-01-25T00:00:00"),
+    ("2022-01-25", "2022-01-25T00:00:00+00:00"),
 ])
 def test_lazy_convert_to_datetime_unusual_formats(value, expected):
     assert lazy_convert_to_datetime(value).isoformat() == expected
@@ -69,3 +69,8 @@ def test_lazy_convert_to_datetime_unusual_formats(value, expected):
 ])
 def test_is_temporary_error(status, body, expected):
     assert is_temporary_error(status, body) is expected
+
+
+@pytest.mark.parametrize("value", ["2022-01-25T09:00:00", "2022-01-25 09:00:00.5", "2022-01-25"])
+def test_lazy_convert_to_datetime_assumes_utc(value):
+    assert lazy_convert_to_datetime(value).utcoffset() == timedelta(0)
