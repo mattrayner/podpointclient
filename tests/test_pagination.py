@@ -125,6 +125,19 @@ async def test_unreadable_later_page_without_page_count_raises_api_error(client)
             await client.async_get_all_charges(perpage=2)
 
 
+async def test_null_later_page_without_page_count_raises_api_error(client):
+    """Rather than returning only the pages before it"""
+    pages = [body("charges", [1, 2]), body("charges", [None, None]), body("charges", [3])]
+    with pytest.raises(APIError, match="Unable to read a page"):
+        await get_all(client, "charges", pages)
+
+
+async def test_unreadable_last_page_without_page_count_is_skipped(client):
+    """It is not full, so nothing can follow it"""
+    pages = [body("charges", [1, 2]), {"charges": [{"pod": 5}]}]
+    assert await get_all(client, "charges", pages) == [1, 2]
+
+
 async def test_all_null_page_without_page_count_stops_after_one_page(client):
     assert await get_all(client, "charges", [body("charges", [None, None])]) == []
 

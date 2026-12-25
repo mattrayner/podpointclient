@@ -913,13 +913,12 @@ class PodPointClient:
             if page_count is not None:
                 if page >= page_count:
                     break
-            elif not new_items:
-                if skipped:
-                    if items:
-                        raise APIError("Unable to read a page of results from Pod Point")
-                    break
+            elif page_size is None or raw_count < page_size or (new_items and not adds_ids):
                 break
-            elif not adds_ids or page_size is None or raw_count < page_size:
+            elif not new_items:
+                # Nothing shows whether there are more pages, or if `page` was ignored
+                if items:
+                    raise APIError("Unable to read a page of results from Pod Point")
                 break
             if page >= MAX_PAGES:
                 raise APIError("Pod Point returned too many pages of results")
@@ -965,7 +964,9 @@ class PodPointClient:
         except (ApiConnectionError, AuthError, SessionError):
             raise
         except APIError as exception:
-            raise APIError(f"Unable to sign in ({type(exception).__name__})") from None
+            raise APIError(
+                f"Unable to sign in ({type(exception).__name__}, status {exception.status})"
+            ) from None
 
     def _url_from_path(self, path: str, base: str = API_BASE_URL) -> str:
         """Given a path, return a complete API URL"""
