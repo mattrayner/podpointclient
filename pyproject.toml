@@ -1,9 +1,41 @@
 [build-system]
-requires = [
-    "setuptools>=42",
-    "wheel"
-]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
+
+[project]
+name = "podpointclient"
+dynamic = ["version"]
+description = "A simple API client for Pod Point (https://pod-point.com) aimed at home users"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Matthew Rayner", email = "hello@rayner.io" }]
+keywords = ["Pod", "Point", "PodPoint"]
+classifiers = [
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
+    "Typing :: Typed",
+]
+requires-python = ">=3.11"
+dependencies = ["aiohttp>=3.9"]
+
+[project.urls]
+Homepage = "https://github.com/mattrayner/podpointclient"
+"Bug Tracker" = "https://github.com/mattrayner/podpointclient/issues"
+
+[tool.setuptools.dynamic]
+version = { attr = "podpointclient.version.__version__" }
+
+[tool.setuptools.packages.find]
+include = ["podpointclient*"]
+
+[tool.setuptools.package-data]
+podpointclient = ["py.typed"]
 
 [tool.mypy]
 packages = ["podpointclient"]
