@@ -682,6 +682,7 @@ class PodPointClient:
         )
         if response.status == 204:
             # Accepted without a body, so describe what was asked for
+            response.release()
             return ChargeOverride(data={
                 "ppid": pod.ppid,
                 "requested_at": body["requestedAt"],
