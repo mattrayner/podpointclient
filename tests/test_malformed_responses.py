@@ -17,9 +17,6 @@ SECRET = "PSL-266056"
 
 
 @pytest.mark.parametrize("build,key,bad", [
-    (PodFactory().build_pods, "pods", {"location": [SECRET]}),
-    (PodFactory().build_pods, "pods", {"statuses": 5}),
-    (PodFactory().build_pods, "pods", SECRET),
     (ChargeFactory().build_charges, "charges", {"pod": 5}),
     (ChargeFactory().build_charges, "charges", [SECRET]),
     (FirmwareFactory().build_firmwares, "data", {"versionInfo": SECRET}),
@@ -32,6 +29,15 @@ def test_bad_items_are_skipped(caplog, build, key, bad):
     assert len(caplog.records) == 1
     assert "AttributeError" in caplog.text or "TypeError" in caplog.text
     assert SECRET not in caplog.text
+
+
+@pytest.mark.parametrize("bad", [{"location": [SECRET]}, {"statuses": 5}, SECRET])
+def test_a_bad_pod_is_an_error(bad):
+    """Leaving a pod out would look like it had been removed from the account"""
+    with pytest.raises(APIError) as error:
+        PodFactory().build_pods({"pods": [{}, bad]})
+
+    assert SECRET not in str(error.value)
 
 
 def test_bad_evses_are_skipped(caplog):
@@ -65,7 +71,7 @@ def test_wrong_shape_raises_api_error(build, response):
 
 def test_no_readable_items_is_an_error():
     """Having no readable pods is not the same as an account having no pods"""
-    with pytest.raises(APIError, match="Unable to read any pod"):
-        PodFactory().build_pods({"pods": [5, None, "pod"]})
+    with pytest.raises(APIError, match="Unable to read any charge"):
+        ChargeFactory().build_charges({"charges": [5, None, "charge"]})
 
     assert PodFactory().build_pods({"pods": [None]}) == []

@@ -45,9 +45,11 @@ class PodFactory:
     """Factory for creating Pod objects"""
     def build_pods(self, pods_response: Optional[Dict[str, Any]]) -> List[Pod]:
         """Build a number of pod objects based off of a response from pod point"""
-        return build_each(
-            lambda data: Pod(data=data), _list_from(pods_response, 'pods'), 'pod'
-        )
+        # None may be skipped, as callers take the list to be every pod
+        return [
+            _build_one(Pod, data, 'pod')
+            for data in _list_from(pods_response, 'pods') if data is not None
+        ]
 
 class ScheduleFactory:
     """Factory for creating Schedule objects"""
