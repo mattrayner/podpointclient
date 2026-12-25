@@ -1,6 +1,7 @@
 """Tests for token expiry, and recovery from rejected tokens and temporary failures"""
 import asyncio
 from datetime import datetime, timedelta, timezone
+from email.utils import format_datetime
 
 import aiohttp
 from aioresponses import CallbackResult, aioresponses
@@ -15,6 +16,7 @@ from podpointclient.endpoints import (
 from podpointclient.errors import (
     APIError, ApiConnectionError, ApiServerError, AuthError, SessionError
 )
+from podpointclient.helpers.api_wrapper import APIWrapper
 from podpointclient.helpers.auth import Auth
 from podpointclient.pod import Pod
 
@@ -252,3 +254,34 @@ async def test_rejected_session_still_raises_with_an_existing_session():
                 await auth.async_update_access_token()
 
     assert auth.check_access_token() is False
+
+
+def http_date(**delta):
+    return format_datetime(datetime.now(timezone.utc) + timedelta(**delta), usegmt=True)
+
+
+@pytest.mark.parametrize("header,expected", [
+    (None, None), ("0", 0), ("120", 120), (" 30 ", 30), ("86400", 3600), ("9" * 400, 3600),
+    ("-5", None), ("1.5", None), ("nan", None), ("soon", None), ("", None),
+    (http_date(minutes=-5), None), (http_date(days=2), 3600),
+])
+async def test_retry_after(header, expected):
+    headers = {} if header is None else {"Retry-After": header}
+    with aioresponses() as m:
+        m.get("https://example.com/", status=429, body="slow down", headers=headers)
+        async with aiohttp.ClientSession() as session:
+            with pytest.raises(ApiServerError) as exc_info:
+                await APIWrapper(session).get("https://example.com/", headers={})
+
+    assert exc_info.value.retry_after == expected
+
+
+async def test_retry_after_as_a_date():
+    headers = {"Retry-After": http_date(seconds=90)}
+    with aioresponses() as m:
+        m.get("https://example.com/", status=503, body="busy", headers=headers)
+        async with aiohttp.ClientSession() as session:
+            with pytest.raises(ApiServerError) as exc_info:
+                await APIWrapper(session).get("https://example.com/", headers={})
+
+    assert 80 < exc_info.value.retry_after <= 90

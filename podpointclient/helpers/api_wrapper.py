@@ -1,5 +1,8 @@
 """Wrapper around calls to the pod point API"""
 import asyncio
+import re
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from typing import Any, Dict, NoReturn, Optional, Type
 import time
 import logging
@@ -12,8 +15,32 @@ from .redact import debug_error_body, redact_body, redact_text
 
 TIMEOUT=10
 HEADERS = {"Content-type": "application/json; charset=UTF-8"}
+# The longest wait to report from a Retry-After header, in seconds
+MAX_RETRY_AFTER = 3600
 
 _LOGGER: logging.Logger = logging.getLogger(__package__)
+
+
+def _retry_after(value: Any) -> Optional[float]:
+    """Seconds to wait, from a Retry-After header holding seconds or an HTTP date"""
+    if not isinstance(value, str):
+        return None
+
+    value = value.strip()
+    try:
+        if re.fullmatch(r"\d+", value, re.ASCII):
+            seconds = float(value)
+        else:
+            date = parsedate_to_datetime(value)
+            if date.tzinfo is None:
+                date = date.replace(tzinfo=timezone.utc)
+            seconds = (date - datetime.now(timezone.utc)).total_seconds()
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+    if seconds < 0:
+        return None
+    return min(seconds, MAX_RETRY_AFTER)
 
 
 class APIWrapper:
@@ -287,7 +314,10 @@ Received a None response when querying."
             _LOGGER.debug(debug_error_body(body, content_type))
 
         if is_temporary_error(status, body):
-            raise ApiServerError(status, redact_body(body))
+            headers = getattr(response, "headers", None) or {}
+            raise ApiServerError(
+                status, redact_body(body), retry_after=_retry_after(headers.get("Retry-After"))
+            )
 
         error = exception_class(status, redact_body(body))
         error.status = status
