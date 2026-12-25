@@ -308,3 +308,19 @@ async def test_other_delete_errors_are_still_raised(client, pod_home):
         m.delete(OVERRIDES, status=403, payload={})
         with pytest.raises(APIError):
             await client.async_delete_charge_override(pod_home)
+
+
+async def test_get_override_falls_back_to_pod_home(client, pod):
+    with aioresponses() as m:
+        m.get(LEGACY, status=403, payload={})
+        m.get(OVERRIDES, status=200, payload=[{"requestedAt": iso(), "endAt": iso(hours=1)}])
+        override = await client.async_get_charge_override(pod)
+    assert override.ends_at == NOW + timedelta(hours=1)
+
+
+@pytest.mark.parametrize("response,error", [(BLOCKED, ApiServerError), ({"status": 404}, APIError)])
+async def test_get_override_only_falls_back_when_refused(client, pod, response, error):
+    with aioresponses() as m:
+        m.get(LEGACY, **response)
+        with pytest.raises(error):
+            await client.async_get_charge_override(pod)

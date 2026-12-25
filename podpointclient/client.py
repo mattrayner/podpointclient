@@ -325,12 +325,18 @@ class PodPointClient:
 
         await self.auth.async_update_access_token()
         
-        response = await self._request(
-            "get",
-            url=self._url_from_path(
-                path=f"{UNITS}/{path_segment(pod.unit_id)}{CHARGE_OVERRIDE}"),
-            params=self._generate_complete_params(params=None)
-        )
+        try:
+            response = await self._request(
+                "get",
+                url=self._url_from_path(
+                    path=f"{UNITS}/{path_segment(pod.unit_id)}{CHARGE_OVERRIDE}"),
+                params=self._generate_complete_params(params=None)
+            )
+        except APIError as exception:
+            # As with the other charge override methods, it may be a Pod Home charger
+            if _is_rejection(exception, 403) and pod.ppid:
+                return await self.async_get_charger_charge_overrides(pod)
+            raise
 
         # If there is no charge mode (smart mode), return None
         if response.status == 204:

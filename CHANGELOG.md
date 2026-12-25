@@ -1,5 +1,9 @@
 # Pod Point Client Changelog
 
+## 2.2.1
+
+* `async_get_charge_override` falls back to the Pod Home endpoint when the legacy one returns `403`, as setting and deleting an override already did
+
 ## 2.2.0
 
 ### Breaking changes
