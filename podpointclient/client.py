@@ -743,24 +743,52 @@ class PodPointClient:
 
     def _schedule_data(self, enabled: bool, pod: Optional[Pod] = None) -> Dict[str, Any]:
         """Generate a new schedule body with all the enable attributes set to the `enabled` value"""
-        times: Dict[str, str] = {}
-        day_offset = 0
-        if pod and pod.charge_schedules:
-            current = pod.charge_schedules[0]
-            if current.start_time and current.end_time:
-                times = {"start_time": current.start_time, "end_time": current.end_time}
-                if current.start_day and current.end_day:
-                    # Keep overnight windows ending on the following day
-                    day_offset = (current.end_day - current.start_day) % 7
-        schedules: List[Schedule] = ScheduleFactory(
-        ).build_schedules(enabled=enabled, **times)
-        for day, schedule in enumerate(schedules, start=1):
-            # The factory numbers the schedules from 1, as start_day
-            schedule.end_day = (day - 1 + day_offset) % 7 + 1
+        schedules: List[Schedule]
+        current_week = self._weekly_schedules(pod)
+        if current_week:
+            schedules = [
+                Schedule(
+                    start_day=current.start_day,
+                    start_time=current.start_time,
+                    end_day=current.end_day or current.start_day,
+                    end_time=current.end_time,
+                    status=ScheduleStatus(is_active=enabled)
+                )
+                for current in current_week
+            ]
+        else:
+            times: Dict[str, str] = {}
+            day_offset = 0
+            if pod and pod.charge_schedules:
+                current = pod.charge_schedules[0]
+                if current.start_time and current.end_time:
+                    times = {"start_time": current.start_time, "end_time": current.end_time}
+                    if current.start_day and current.end_day:
+                        # Keep overnight windows ending on the following day
+                        day_offset = (current.end_day - current.start_day) % 7
+            schedules = ScheduleFactory(
+            ).build_schedules(enabled=enabled, **times)
+            for day, schedule in enumerate(schedules, start=1):
+                # The factory numbers the schedules from 1, as start_day
+                schedule.end_day = (day - 1 + day_offset) % 7 + 1
 
         d_list = list(map(lambda schedule: schedule.dict, schedules))
 
         return {"data": d_list}
+
+    @staticmethod
+    def _weekly_schedules(pod: Optional[Pod]) -> List[Schedule]:
+        """The pod's schedules in day order, if there is a complete one for each day"""
+        schedules = pod.charge_schedules if pod else []
+        by_day = {
+            schedule.start_day: schedule
+            for schedule in schedules
+            if schedule.start_time and schedule.end_time
+        }
+        if len(schedules) != 7 or set(by_day) != set(range(1, 8)):
+            return []
+
+        return [by_day[day] for day in range(1, 8)]
 
     async def _async_get_all(
         self,

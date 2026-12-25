@@ -1353,3 +1353,40 @@ async def test_pod_home_smart_charging_overrides_and_manual_schedules():
                 assert schedules[0].is_active is True
                 assert await client.async_set_basic_charge_mode_always_on(pod) is True
                 assert await client.async_set_basic_charge_mode_scheduled(pod) is True
+
+
+def week():
+    return [
+        {"start_day": day, "end_day": day % 7 + 1 if day > 5 else day,
+         "start_time": f"0{day}:00:00", "end_time": f"1{day}:00:00",
+         "uid": str(day), "status": {"is_active": day % 2 == 0}}
+        for day in range(1, 8)
+    ]
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+async def test_schedule_data_keeps_each_days_times(enabled):
+    expected = [
+        {key: value for key, value in day.items() if key != "uid"}
+        | {"status": {"is_active": enabled}}
+        for day in week()
+    ]
+    async with aiohttp.ClientSession() as session:
+        client = PodPointClient(username="1233", password="1234", session=session)
+        pod = Pod(data={"charge_schedules": week()[::-1]})
+        assert client._schedule_data(enabled=enabled, pod=pod) == {"data": expected}
+
+
+@pytest.mark.parametrize("schedules", [
+    week()[:6],
+    week() + week()[:1],
+    week()[:6] + week()[:1],
+    week()[:6] + [dict(week()[6], end_time=None)],
+])
+async def test_schedule_data_copies_the_first_day_of_an_incomplete_week(schedules):
+    async with aiohttp.ClientSession() as session:
+        client = PodPointClient(username="1233", password="1234", session=session)
+        data = client._schedule_data(enabled=True, pod=Pod(data={"charge_schedules": schedules}))
+
+    assert {(d["start_time"], d["end_time"]) for d in data["data"]} == {("01:00:00", "11:00:00")}
+    assert [d["end_day"] for d in data["data"]] == [1, 2, 3, 4, 5, 6, 7]
