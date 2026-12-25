@@ -98,11 +98,10 @@ async def test_single_page_methods_return_lists(client, kind):
 
 
 @pytest.mark.parametrize("unreadable_page", [1, 2])
-@pytest.mark.parametrize("page_count", [3, None])
-async def test_one_unreadable_charge_alone_on_a_page(client, unreadable_page, page_count):
+async def test_one_unreadable_charge_alone_on_a_page(client, unreadable_page):
     """Stopping there would return part of the history as if it were all of it"""
-    pages = [body("charges", [1, 2], page_count), body("charges", [3, 4], page_count),
-             body("charges", [5], page_count)]
+    pages = [body("charges", [1, 2], 3), body("charges", [3, 4], 3),
+             body("charges", [5], 3)]
     pages[unreadable_page - 1]["charges"] = [{"id": 9, "location": "x"}, {"pod": 5}]
     pages[2]["charges"] = [{"pod": 5}]
 
@@ -110,11 +109,24 @@ async def test_one_unreadable_charge_alone_on_a_page(client, unreadable_page, pa
     assert await get_all(client, "charges", pages) == expected
 
 
-async def test_unreadable_pages_without_page_count_stop_early(client):
+async def test_unreadable_page_without_page_count_stops_immediately(client):
     fetch = AsyncMock(return_value=([], 50, None, True))
     with pytest.raises(APIError, match="Unable to read any"):
         await client._async_get_all(fetch, page_size=50)
-    assert fetch.await_count == 2
+    assert fetch.await_count == 1
+
+
+async def test_unreadable_later_page_without_page_count_raises_api_error(client):
+    pages = [body("charges", [1, 2]), {"charges": [{"pod": 5}, {"pod": 6}]}]
+    with aioresponses() as m:
+        m.get(url("charges", 1), payload=pages[0])
+        m.get(url("charges", 2), payload=pages[1])
+        with pytest.raises(APIError, match="Unable to read a page"):
+            await client.async_get_all_charges(perpage=2)
+
+
+async def test_all_null_page_without_page_count_stops_after_one_page(client):
+    assert await get_all(client, "charges", [body("charges", [None, None])]) == []
 
 
 @pytest.mark.parametrize("bad_id", [{}, [], True])

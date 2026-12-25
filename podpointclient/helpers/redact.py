@@ -35,6 +35,8 @@ PUBLIC_NAME_PARENTS = {"model", "status", "statuses", "make", "socket", "error",
 # These must stay linear, as bodies can be large: each may only start matching at
 # the beginning of a run of characters, or must consume the whole run
 TEXT_PATTERNS = [
+    # Userinfo in URLs, including single-label hosts like squid:3128
+    (re.compile(r"(https?://)[^/?#\s]+@", re.IGNORECASE), rf"\1{REDACTED}@"),
     # Query strings (including %3F-encoded) can hold keys and tokens
     (
         re.compile(
@@ -43,14 +45,12 @@ TEXT_PATTERNS = [
         ),
         r"\1",
     ),
-    # Userinfo in URLs, including single-label hosts like squid:3128
-    (re.compile(r"(https?://)[^/?@\s]+@"), rf"\1{REDACTED}@"),
     # Form encoded values
     (
         re.compile(
             r"((?:refresh_token|refreshToken|access_token|accessToken|id_token|idToken"
             r"|client_secret|password|key|mfaPendingCredential|mfaEnrollmentId"
-            r"|sessionInfo|session_id|\bcode)=)[^&\s'\"]+",
+            r"|sessionInfo|sessionId|session_id|\bcode)=)[^&\s'\"]+",
             re.IGNORECASE,
         ),
         rf"\1{REDACTED}",
@@ -129,7 +129,11 @@ def _redact(data: Any, parent: Optional[str]) -> Any:
             if sensitive and value not in (None, ""):
                 result[safe_key] = REDACTED
             else:
-                next_parent = parent if normalised in TRANSPARENT_PARENTS else normalised
+                next_parent = (
+                    parent
+                    if normalised in TRANSPARENT_PARENTS and parent in SENSITIVE_ID_PARENTS
+                    else normalised
+                )
                 result[safe_key] = _redact(value, next_parent)
         return result
 

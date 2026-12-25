@@ -10,7 +10,9 @@ import pytest
 from podpointclient.charge_mode import ChargeMode
 from podpointclient.charge_override import ChargeOverride
 from podpointclient.client import PodPointClient
-from podpointclient.errors import APIError, ApiConnectionError, ApiServerError, MfaError
+from podpointclient.errors import (
+    APIError, ApiConnectionError, ApiServerError, AuthError, MfaError, SessionError
+)
 from podpointclient.helpers.api_wrapper import APIWrapper
 from podpointclient.helpers.functions import path_segment
 from podpointclient.helpers.redact import REDACTED, debug_error_body, redact, redact_text
@@ -355,3 +357,15 @@ async def test_set_smart_charging_raises_original_400_when_followup_get_fails(cl
         with pytest.raises(APIError) as exc_info:
             await client.async_set_smart_charging(pod_home, False)
         assert exc_info.value.status == 400
+
+
+@pytest.mark.parametrize("auth_error", [AuthError(401, "Bad token"), SessionError(401, "Expired")])
+async def test_set_smart_charging_reraises_auth_errors_from_followup_get(
+    client, pod_home, auth_error
+):
+    with aioresponses() as m, patch.object(
+        client, "async_get_smart_charging_status", AsyncMock(side_effect=auth_error)
+    ):
+        m.patch(CONTROLS, status=400, payload={"message": "Request failed with status code 400"})
+        with pytest.raises(type(auth_error)):
+            await client.async_set_smart_charging(pod_home, False)

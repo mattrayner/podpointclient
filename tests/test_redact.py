@@ -329,6 +329,7 @@ def test_redact_unit_id_and_wrapper_data_ids():
     f"mfaPendingCredential={SECRET}",
     f"mfaEnrollmentId={SECRET}",
     f"sessionInfo={SECRET}",
+    f"sessionId={SECRET}",
     f"session_id={SECRET}",
     f"code={SECRET}&foo=bar",
     f"Cookie: session={SECRET}; theme=dark",
@@ -348,6 +349,18 @@ def test_redact_encoded_jwt_and_url_userinfo_and_encoded_query():
     assert redact_text("https://user:pass@squid:3128/users/99") == (
         f"https://{REDACTED}@squid:3128/users/{REDACTED}"
     )
+    assert redact_text("HTTPS://user:p@ss@squid:3128/users/99") == (
+        f"HTTPS://{REDACTED}@squid:3128/users/{REDACTED}"
+    )
+    assert redact_text("https://alice:secret%3F123@squid:3128/users/99") == (
+        f"https://{REDACTED}@squid:3128/users/{REDACTED}"
+    )
     assert redact_text("https://example.com/users/99%3Ftoken=abc") == (
         f"https://example.com/users/{REDACTED}"
     )
+
+
+def test_error_data_wrapper_still_redacts_name():
+    assert redact({"error": {"data": {"name": "Alice Smith"}}}) == {
+        "error": {"data": {"name": REDACTED}}
+    }

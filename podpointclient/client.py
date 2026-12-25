@@ -220,8 +220,7 @@ class PodPointClient:
         unit_id = pod.unit_id
 
         _LOGGER.debug(
-            "Updating pod schedule for unit %s. Enabling schedule: %s",
-            unit_id,
+            "Updating pod schedule (enabled=%s)",
             enabled
         )
 
@@ -773,6 +772,8 @@ class PodPointClient:
                 try:
                     if await self.async_get_smart_charging_status(pod) == desired:
                         return True
+                except (AuthError, SessionError):
+                    raise
                 except APIError:
                     pass
             raise
@@ -884,7 +885,6 @@ class PodPointClient:
         seen: Set[int] = set()
         page = 1
         any_skipped = False
-        unreadable_pages = 0
 
         while True:
             new_items, raw_count, page_count, skipped = await fetch(page)
@@ -913,13 +913,14 @@ class PodPointClient:
             if page_count is not None:
                 if page >= page_count:
                     break
-            # A page with nothing readable says nothing about whether `page` was ignored
-            elif (new_items and not adds_ids) or page_size is None or raw_count < page_size:
+            elif not new_items:
+                if skipped:
+                    if items:
+                        raise APIError("Unable to read a page of results from Pod Point")
+                    break
                 break
-            elif not new_items and skipped:
-                unreadable_pages += 1
-                if unreadable_pages > 1:
-                    raise APIError("Unable to read any result on several pages from Pod Point")
+            elif not adds_ids or page_size is None or raw_count < page_size:
+                break
             if page >= MAX_PAGES:
                 raise APIError("Pod Point returned too many pages of results")
             page += 1
