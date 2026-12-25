@@ -12,7 +12,9 @@ from podpointclient.endpoints import (
     API_BASE_URL, GOOGLE_BASE_URL, GOOGLE_TOKEN_BASE_URL, MOBILE_API_BASE_URL, PASSWORD_VERIFY,
     SESSIONS, TOKEN,
 )
-from podpointclient.errors import APIError, ApiConnectionError, AuthError
+from podpointclient.errors import (
+    APIError, ApiConnectionError, ApiServerError, AuthError, SessionError
+)
 from podpointclient.helpers.auth import Auth
 from podpointclient.pod import Pod
 
@@ -166,3 +168,87 @@ async def test_rejected_credentials_after_a_401_do_not_trigger_a_403_fallback(mo
         await client.async_set_charge_override(pod(), hours=1)
 
     assert not any("charge-overrides" in str(key[1]) for key in mock.requests)
+
+
+@pytest.mark.parametrize("failure", [
+    {"status": 503, "body": "busy"},
+    {"status": 403, "body": "<html>Blocked</html>", "content_type": "text/html"},
+    {"exception": aiohttp.ClientConnectionError()},
+    {"exception": asyncio.TimeoutError()},
+])
+async def test_temporary_session_failure_keeps_the_new_token_and_old_session(failure):
+    with aioresponses() as m:
+        m.post(SIGN_IN, payload=sign_in_payload())
+        m.post(SESSION, payload=SESSION_OK)
+        m.post(REFRESH, payload=refresh_payload())
+        m.post(SESSION, **failure)
+        async with aiohttp.ClientSession() as session:
+            auth = Auth(EMAIL, PASSWORD, session)
+            await auth.async_update_access_token()
+            first_session = auth.session
+            auth.access_token_expiry = datetime.now(timezone.utc) - timedelta(minutes=1)
+
+            assert await auth.async_update_access_token() is True
+
+    assert auth.session is first_session
+    assert auth.access_token == "second"
+    assert auth.check_access_token() is True
+
+
+async def test_first_session_failure_retries_only_the_session():
+    with aioresponses() as m:
+        m.post(SIGN_IN, payload=sign_in_payload())
+        m.post(SESSION, status=503, body="busy")
+        m.post(SESSION, status=503, body="busy")
+        m.post(SESSION, payload=SESSION_OK)
+        async with aiohttp.ClientSession() as session:
+            auth = Auth(EMAIL, PASSWORD, session)
+            for _ in range(2):
+                with pytest.raises(ApiServerError):
+                    await auth.async_update_access_token()
+                assert auth.check_access_token() is False
+                assert auth.user_id is None
+
+            assert await auth.async_update_access_token() is True
+
+        assert posts(m, SIGN_IN) == 1
+        assert posts(m, REFRESH) == 0
+    assert auth.user_id == "1234"
+    assert auth.access_token == "first"
+    assert auth.check_access_token() is True
+
+
+@pytest.mark.parametrize("change", ["expired", "password"])
+async def test_first_session_failure_signs_in_again_if_the_token_is_unusable(change):
+    with aioresponses() as m:
+        m.post(SIGN_IN, payload=sign_in_payload(expires_in="0" if change == "expired" else "3600"))
+        m.post(SESSION, status=503, body="busy")
+        m.post(REFRESH, payload=refresh_payload())
+        m.post(SESSION, payload=SESSION_OK)
+        async with aiohttp.ClientSession() as session:
+            auth = Auth(EMAIL, PASSWORD, session)
+            with pytest.raises(ApiServerError):
+                await auth.async_update_access_token()
+            if change == "password":
+                auth.password = "changed"
+
+            await auth.async_update_access_token()
+
+    assert auth.access_token == "second"
+
+
+async def test_rejected_session_still_raises_with_an_existing_session():
+    with aioresponses() as m:
+        m.post(SIGN_IN, payload=sign_in_payload())
+        m.post(SESSION, payload=SESSION_OK)
+        m.post(REFRESH, payload=refresh_payload())
+        m.post(SESSION, status=401, body="nope")
+        async with aiohttp.ClientSession() as session:
+            auth = Auth(EMAIL, PASSWORD, session)
+            await auth.async_update_access_token()
+            auth.access_token_expiry = datetime.now(timezone.utc) - timedelta(minutes=1)
+
+            with pytest.raises(SessionError):
+                await auth.async_update_access_token()
+
+    assert auth.check_access_token() is False

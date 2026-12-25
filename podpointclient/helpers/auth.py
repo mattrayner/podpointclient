@@ -3,13 +3,14 @@
 import asyncio
 import logging
 from datetime import datetime, timedelta, timezone
-from typing import Any, Callable, Dict, NoReturn, Optional, Type, Union
+from typing import Any, Callable, Dict, NoReturn, Optional, Tuple, Type, Union
 from urllib.parse import urlencode
 
 import aiohttp
 
 from ..errors import (
-    APIError, ApiServerError, AuthError, MfaError, MfaInvalidCode, MfaRequired, SessionError
+    APIError, ApiConnectionError, ApiServerError, AuthError, MfaError, MfaInvalidCode,
+    MfaRequired, SessionError
 )
 from .session import Session
 from ..endpoints import (
@@ -48,6 +49,8 @@ class Auth():
         self._mfa_session_info: Optional[str] = None
         self.access_token_expiry: Optional[datetime] = None
         self.session: Optional[Session] = None
+        # A token still waiting for its first session, with what it was made from
+        self._awaiting_session: Optional[Tuple[datetime, Tuple[Optional[str], ...]]] = None
         self._session: aiohttp.ClientSession = session
         self._api_wrapper: APIWrapper = APIWrapper(session=self._session)
         self._http_debug: bool = http_debug if http_debug is not None else False
@@ -97,25 +100,27 @@ class Auth():
 
     async def _async_update_session(self) -> bool:
         try:
-            _LOGGER.debug('Updating access token')
-            refresh = bool(self.refresh_token)
-            try:
-                access_token_updated: bool = await self.__update_access_token(refresh=refresh)
-            except AuthError as exception:
-                # A rejected refresh token (revoked or expired) will never work
-                # again, so sign in with the password instead.
-                if not (refresh and self.password and getattr(exception, "status", None) == 400):
-                    raise
-                _LOGGER.debug("Refresh token rejected, signing in with password")
-                self.refresh_token = None
-                access_token_updated = await self.__update_access_token(refresh=False)
+            access_token_updated: bool = True
+            if not self._resume_awaiting_session():
+                _LOGGER.debug('Updating access token')
+                refresh = bool(self.refresh_token)
+                try:
+                    access_token_updated = await self.__update_access_token(refresh=refresh)
+                except AuthError as exception:
+                    # A rejected refresh token (revoked or expired) will never work
+                    # again, so sign in with the password instead.
+                    if not (refresh and self.password and getattr(exception, "status", None) == 400):
+                        raise
+                    _LOGGER.debug("Refresh token rejected, signing in with password")
+                    self.refresh_token = None
+                    access_token_updated = await self.__update_access_token(refresh=False)
 
-            _LOGGER.debug(
-                "Updated access token. New expiration: %s",
-                self.access_token_expiry
-            )
+                _LOGGER.debug(
+                    "Updated access token. New expiration: %s",
+                    self.access_token_expiry
+                )
 
-            self._report_refresh_token()
+                self._report_refresh_token()
             session = Session(
                 email=self.email,
                 password=self.password,
@@ -125,6 +130,16 @@ class Auth():
             )
             try:
                 session_created = await session.create()
+            except ApiConnectionError as exception:
+                # Discarding the token would mean signing in again on every call
+                # for as long as Pod Point is unavailable
+                if self._has_session():
+                    _LOGGER.debug("Keeping the existing session. %s", exception)
+                    return access_token_updated
+                if self.access_token_expiry is not None:
+                    self._awaiting_session = (self.access_token_expiry, self._token_source())
+                self.access_token_expiry = None
+                raise
             except BaseException:  # includes cancellation
                 # Without a session there is no user_id, so don't treat the
                 # access token as usable on the next call.
@@ -150,6 +165,29 @@ class Auth():
         except SessionError as exception:
             _LOGGER.error("Error creating session. %s", exception)
             raise exception
+
+    def _has_session(self) -> bool:
+        """Is there a session from an earlier success with these credentials?"""
+        return bool(
+            self.session
+            and self.session.user_id
+            and self.session.email == self.email
+            and self.session.password == self.password
+        )
+
+    def _token_source(self) -> Tuple[Optional[str], ...]:
+        return (self.email, self.password, self.access_token, self.refresh_token)
+
+    def _resume_awaiting_session(self) -> bool:
+        """Reuse a token which has no session yet, if it is still valid"""
+        awaiting, self._awaiting_session = self._awaiting_session, None
+        if awaiting is None:
+            return False
+        expiry, source = awaiting
+        if source != self._token_source() or datetime.now(timezone.utc) > expiry:
+            return False
+        self.access_token_expiry = expiry
+        return True
 
     async def __update_access_token(self, refresh: bool = False) -> bool:
         return_value = False
