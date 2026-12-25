@@ -34,6 +34,8 @@ def auth_headers(access_token: Optional[str]) -> Dict[str, str]:
 
 def path_segment(value: object) -> str:
     """Encode an identifier so that it is always exactly one segment of a URL path"""
+    if value is None:
+        raise APIError("Unable to build a Pod Point URL from an invalid identifier")
     segment = str(value)
     if segment in ("", ".", ".."):
         raise APIError("Unable to build a Pod Point URL from an invalid identifier")
@@ -51,11 +53,11 @@ async def async_read_json_value(response: aiohttp.ClientResponse) -> Any:
             f"Unexpected non-JSON response ({response.status}) from Pod Point",
             status=response.status
         ) from None  # the aiohttp error holds the request URL
-    except ValueError as exception:
+    except ValueError:
         raise APIError(
             f"Invalid JSON in response ({response.status}) from Pod Point",
             status=response.status
-        ) from exception
+        ) from None
     # Before ClientError, as aiohttp's timeouts are both
     except asyncio.TimeoutError as exception:
         raise ApiTimeoutError(

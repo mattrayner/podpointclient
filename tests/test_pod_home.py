@@ -225,7 +225,7 @@ def test_path_segment():
     assert path_segment(1234) == "1234"
     assert path_segment("PSL-1") == "PSL-1"
     assert path_segment("../users?a#b") == "..%2Fusers%3Fa%23b"
-    for value in ("", ".", ".."):
+    for value in (None, "", ".", ".."):
         with pytest.raises(APIError):
             path_segment(value)
 
@@ -308,3 +308,38 @@ async def test_other_delete_errors_are_still_raised(client, pod_home):
         m.delete(OVERRIDES, status=403, payload={})
         with pytest.raises(APIError):
             await client.async_delete_charge_override(pod_home)
+
+
+async def test_get_override_falls_back_to_pod_home(client, pod):
+    with aioresponses() as m:
+        m.get(LEGACY, status=403, payload={})
+        m.get(OVERRIDES, status=200, payload=[{"requestedAt": iso(), "endAt": iso(hours=1)}])
+        override = await client.async_get_charge_override(pod)
+    assert override.ends_at == NOW + timedelta(hours=1)
+
+
+@pytest.mark.parametrize("response,error", [(BLOCKED, ApiServerError), ({"status": 404}, APIError)])
+async def test_get_override_only_falls_back_when_refused(client, pod, response, error):
+    with aioresponses() as m:
+        m.get(LEGACY, **response)
+        with pytest.raises(error):
+            await client.async_get_charge_override(pod)
+
+
+@pytest.mark.parametrize("enabled,status", [(False, "INACTIVE"), (True, "ACTIVE")])
+async def test_set_smart_charging_succeeds_when_already_in_desired_state(
+    client, pod_home, enabled, status
+):
+    with aioresponses() as m:
+        m.patch(CONTROLS, status=400, payload={"message": "Request failed with status code 400"})
+        m.get(CONTROLS, status=200, payload={"status": status})
+        assert await client.async_set_smart_charging(pod_home, enabled) is True
+
+
+async def test_set_smart_charging_raises_400_when_state_does_not_match(client, pod_home):
+    with aioresponses() as m:
+        m.patch(CONTROLS, status=400, payload={"message": "Request failed with status code 400"})
+        m.get(CONTROLS, status=200, payload={"status": "ACTIVE"})
+        with pytest.raises(APIError) as exc_info:
+            await client.async_set_smart_charging(pod_home, False)
+        assert exc_info.value.status == 400

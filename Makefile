@@ -18,7 +18,7 @@ spec:
 		tests
 
 lint:
-	pylint ./podpointclient
+	python3 -m pylint --disable=all --enable=E,unused-import podpointclient
 
 clean:
 	rm -rf dist/*

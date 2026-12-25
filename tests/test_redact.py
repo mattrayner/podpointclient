@@ -245,6 +245,22 @@ async def test_non_json_response_does_not_chain_url():
     assert exc_info.value.__suppress_context__
 
 
+async def test_invalid_json_response_does_not_chain_body():
+    url = "https://example.com/users/987654"
+    with aioresponses() as m:
+        m.get(url, body=f'{{"token": "{SECRET}"', content_type="application/json")
+        async with aiohttp.ClientSession() as http:
+            response = await http.get(url)
+            with pytest.raises(APIError) as exc_info:
+                await async_read_json(response)
+
+    assert exc_info.value.__cause__ is None
+    assert exc_info.value.__suppress_context__
+    assert SECRET not in "".join(traceback.format_exception(
+        type(exc_info.value), exc_info.value, exc_info.value.__traceback__
+    ))
+
+
 def test_top_level_names_in_error_body_are_redacted():
     body = json.dumps({"name": SECRET, "description": SECRET})
 

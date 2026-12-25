@@ -79,5 +79,27 @@ async def test_session_json_error():
             assert exc_info.value.status == 200
 
 
+async def test_session_null_user_id():
+    session_response = {
+        "sessions": {
+            "id": "5678",
+            "user_id": None,
+        }
+    }
+
+    with aioresponses() as m:
+        m.post(f'{API_BASE_URL}{SESSIONS}', payload=session_response)
+
+        async with aiohttp.ClientSession() as http_session:
+            session = Session(email='test@example.com', password='foo', access_token='1234', session=http_session)
+
+            with pytest.raises(APIError) as exc_info:
+                await session.create()
+
+            assert not isinstance(exc_info.value, SessionError)
+            assert exc_info.value.status == 200
+            assert session.user_id is None
+
+
 def test_session_error_keeps_the_status():
     assert SessionError(503, "unavailable").status == 503

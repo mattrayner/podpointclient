@@ -223,6 +223,7 @@ class PodPointClient:
 
         #  Quick exit if the response code is 201
         if response.status == 201:
+            response.release()
             return True
 
         try:
@@ -325,12 +326,18 @@ class PodPointClient:
 
         await self.auth.async_update_access_token()
         
-        response = await self._request(
-            "get",
-            url=self._url_from_path(
-                path=f"{UNITS}/{path_segment(pod.unit_id)}{CHARGE_OVERRIDE}"),
-            params=self._generate_complete_params(params=None)
-        )
+        try:
+            response = await self._request(
+                "get",
+                url=self._url_from_path(
+                    path=f"{UNITS}/{path_segment(pod.unit_id)}{CHARGE_OVERRIDE}"),
+                params=self._generate_complete_params(params=None)
+            )
+        except APIError as exception:
+            # As with the other charge override methods, it may be a Pod Home charger
+            if _is_rejection(exception, 403) and pod.ppid:
+                return await self.async_get_charger_charge_overrides(pod)
+            raise
 
         # If there is no charge mode (smart mode), return None
         if response.status == 204:
@@ -354,6 +361,7 @@ class PodPointClient:
                         path=f"{UNITS}/{path_segment(pod.unit_id)}{CHARGE_OVERRIDE}"),
                     params=self._generate_complete_params(params=None)
                 )
+                response.release()
                 return response.status == 204
             except APIError as exception:
                 if _is_rejection(exception, 403) and pod.ppid:
@@ -491,6 +499,7 @@ class PodPointClient:
                 ),
                 params=self._generate_complete_params(params=None)
             )
+            response.release()
             return response.status == 204
         except APIError as exception:
             if _is_rejection(exception, 403) and pod.ppid:
@@ -673,6 +682,7 @@ class PodPointClient:
         )
         if response.status == 204:
             # Accepted without a body, so describe what was asked for
+            response.release()
             return ChargeOverride(data={
                 "ppid": pod.ppid,
                 "requested_at": body["requestedAt"],
@@ -723,15 +733,23 @@ class PodPointClient:
         if not pod.ppid:
             return False
 
+        desired = "ACTIVE" if enabled else "INACTIVE"
         await self._signing_in(self.auth.async_update_access_token())
-        response = await self._request(
-            "patch",
-            url=self._url_from_path(
-                path=f"{DELEGATED_CONTROLS}/{path_segment(pod.ppid)}",
-                base=MOBILE_API_BASE_URL,
-            ),
-            body={"status": "ACTIVE" if enabled else "INACTIVE"},
-        )
+        try:
+            response = await self._request(
+                "patch",
+                url=self._url_from_path(
+                    path=f"{DELEGATED_CONTROLS}/{path_segment(pod.ppid)}",
+                    base=MOBILE_API_BASE_URL,
+                ),
+                body={"status": desired},
+            )
+        except APIError as exception:
+            # Pod Point returns 400 if smart charging is already in the requested state
+            if _is_rejection(exception, 400):
+                if await self.async_get_smart_charging_status(pod) == desired:
+                    return True
+            raise
         # The body is not needed, so give the connection back
         response.release()
         return response.status in (200, 204)

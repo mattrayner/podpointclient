@@ -15,8 +15,8 @@ Pull requests are the best way to propose changes to the codebase.
 
 1. Fork the repo and create your branch from `main`.
 2. If you've changed something, update the documentation.
-3. Make sure your code lints (using black).
-4. Test you contribution.
+3. Make sure your code passes `make lint` and `mypy`.
+4. Test your contribution, using `make test`.
 5. Issue that pull request!
 
 ## Any contributions you make will be under the MIT Software License
@@ -42,19 +42,16 @@ Report a bug by [opening a new issue](../../issues/new/choose); it's that easy!
 
 People *love* thorough bug reports. I'm not even kidding.
 
-## Use a Consistent Coding Style
-
-Use [black](https://github.com/ambv/black) to make sure the code follows the style.
-
 ## Test your code modification
 
-This custom component is based on [integration_blueprint template](https://github.com/custom-components/integration_blueprint).
+With Python 3.11 or newer:
 
-It comes with development environment in a container, easy to launch
-if you use Visual Studio Code. With this container you will have a stand alone
-Home Assistant instance running and already configured with the included
-[`.devcontainer/configuration.yaml`](./.devcontainer/configuration.yaml)
-file.
+```shell
+python3 -m pip install -r requirements_test.txt -r requirements_release.txt mypy pylint
+make test
+make lint
+mypy
+```
 
 ## License
 
