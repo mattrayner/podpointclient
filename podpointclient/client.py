@@ -46,6 +46,8 @@ from .errors import (
 )
 
 TIMEOUT = 10
+# Far more pages than an account has, so a wrong page_count cannot loop for ever
+MAX_PAGES = 1000
 
 _LOGGER: logging.Logger = logging.getLogger(__package__)
 
@@ -825,8 +827,9 @@ class PodPointClient:
 
             ids = {item.id for item in new_items if item.id is not None}
             adds_ids = not ids <= seen
-            # The same results again, as if `page` had been ignored
-            if page > 1 and ids and not adds_ids:
+            # Without page_count, the same results again means that `page` was ignored.
+            # With it, results can repeat as new ones are added while reading
+            if page_count is None and page > 1 and ids and not adds_ids:
                 break
 
             for item in new_items:
@@ -844,6 +847,8 @@ class PodPointClient:
             # A page with nothing readable says nothing about whether `page` was ignored
             elif (new_items and not adds_ids) or page_size is None or raw_count < page_size:
                 break
+            if page >= MAX_PAGES:
+                raise APIError("Pod Point returned too many pages of results")
             page += 1
 
         if any_skipped and not items:

@@ -56,7 +56,9 @@ async def get_all(client, kind, pages):
     ([([3, 1], None), ([1, 2], None), ([], None)], [3, 1, 2]),
     # A server which ignores `page`
     ([([1, 2], None), ([1, 2], None)], [1, 2]),
-    ([([1, 2], 50), ([1, 2], 50)], [1, 2]),
+    ([([1, 2], 3), ([1, 2], 3), ([1, 2], 3)], [1, 2]),
+    # With page_count, a page of repeats does not end the list
+    ([([3], 4), ([3], 4), ([2], 4), ([1], 4)], [3, 2, 1]),
     # An empty page ends the list, whatever page_count says
     ([([1, 2], 50), ([], 50)], [1, 2]),
 ])
@@ -118,3 +120,10 @@ async def test_a_single_page_with_no_readable_charge_is_an_error(client):
         m.get(url("charges", 1), payload={"charges": [{"pod": 5}]})
         with pytest.raises(APIError, match="Unable to read any charge"):
             await client.async_get_charges(perpage=2)
+
+
+async def test_too_many_pages_is_an_error(client):
+    pages = [body("charges", [1, 2], 10**9)] * 3
+    with patch("podpointclient.client.MAX_PAGES", 3), \
+            pytest.raises(APIError, match="too many pages"):
+        await get_all(client, "charges", pages)
