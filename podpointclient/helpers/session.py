@@ -59,6 +59,11 @@ class Session:
                 user_id = json['sessions']['user_id']
                 # Pod Point sends an int, but it is only used in URLs
                 self.user_id = str(user_id) if user_id is not None else None
+                if self.user_id is None:
+                    raise APIError(
+                        "Unexpected session data from Pod Point",
+                        status=self.response_status,
+                    )
                 self.session_id = json['sessions']['id']
                 return_value = True
         except TypeError as exception:

@@ -225,7 +225,7 @@ def test_path_segment():
     assert path_segment(1234) == "1234"
     assert path_segment("PSL-1") == "PSL-1"
     assert path_segment("../users?a#b") == "..%2Fusers%3Fa%23b"
-    for value in ("", ".", ".."):
+    for value in (None, "", ".", ".."):
         with pytest.raises(APIError):
             path_segment(value)
 

@@ -223,6 +223,7 @@ class PodPointClient:
 
         #  Quick exit if the response code is 201
         if response.status == 201:
+            response.release()
             return True
 
         try:
@@ -360,6 +361,7 @@ class PodPointClient:
                         path=f"{UNITS}/{path_segment(pod.unit_id)}{CHARGE_OVERRIDE}"),
                     params=self._generate_complete_params(params=None)
                 )
+                response.release()
                 return response.status == 204
             except APIError as exception:
                 if _is_rejection(exception, 403) and pod.ppid:
@@ -497,6 +499,7 @@ class PodPointClient:
                 ),
                 params=self._generate_complete_params(params=None)
             )
+            response.release()
             return response.status == 204
         except APIError as exception:
             if _is_rejection(exception, 403) and pod.ppid:
