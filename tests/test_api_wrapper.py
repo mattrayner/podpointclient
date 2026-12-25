@@ -3,7 +3,7 @@ from contextlib import asynccontextmanager
 from unittest.mock import AsyncMock
 from urllib import response
 import aiohttp
-from podpointclient.errors import APIError, ApiConnectionError, ApiServerError, AuthError, SessionError
+from podpointclient.errors import APIError, ApiConnectionError, ApiServerError, ApiTimeoutError, AuthError, SessionError
 from podpointclient.helpers.api_wrapper import APIWrapper
 from podpointclient.helpers.functions import async_read_json
 import pytest
@@ -222,11 +222,11 @@ async def test_tighter_session_timeouts_are_kept(session_timeout):
       with pytest.raises(ApiConnectionError, match="Timeout error"):
         await asyncio.wait_for(APIWrapper(session, timeout=30).get(url, headers={}), 5)
 
-@pytest.mark.parametrize("timeout", [0, -1])
+@pytest.mark.parametrize("timeout", [0, -1, float("nan"), float("inf"), float("-inf")])
 async def test_zero_timeout_fails_without_a_request(timeout):
   session = AsyncMock()
 
-  with pytest.raises(ApiConnectionError, match="Timeout error"):
+  with pytest.raises(ApiTimeoutError, match="Timeout error"):
     await APIWrapper(session, timeout=timeout).get("https://google.com/api/v1/test", headers={})
 
   session.get.assert_not_called()

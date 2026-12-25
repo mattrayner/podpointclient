@@ -88,6 +88,9 @@ def is_temporary_error(status: int, body: Any) -> bool:
     if status in (408, 429) or status >= 500:
         return True
 
+    if body is None:
+        return False
+
     try:
         if isinstance(body, str):
             try:
@@ -96,6 +99,8 @@ def is_temporary_error(status: int, body: Any) -> bool:
                 # Pod Point and Google reject credentials with JSON. A 403 page which
                 # is not JSON comes from something in front of them blocking requests
                 return status == 403
+        if not isinstance(body, dict):
+            return status == 403
         error = body["error"]
         message = error.get("message")
         error_status = error.get("status")
@@ -132,8 +137,8 @@ def lazy_convert_to_datetime(date_string: Optional[str]) -> Optional[datetime]:
     if date_string is None or not isinstance(date_string, str):
         return None
 
-    # Convert a 'Z' ending string to +00:00 for correct support
-    date_string = re.sub(r"Z$", "+00:00", date_string)
+    # Convert a 'Z' or 'z' ending string to +00:00 for correct support
+    date_string = re.sub(r"[zZ]$", "+00:00", date_string)
 
     # Python 3.9 and 3.10 only accept offsets with a colon, and fractions of
     # exactly 3 or 6 digits

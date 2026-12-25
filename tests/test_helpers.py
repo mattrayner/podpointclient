@@ -42,7 +42,9 @@ def test_lazy_iso_format_datetime():
 
 @pytest.mark.parametrize("value, expected", [
     ("2022-01-25T09:00:00+0100", "2022-01-25T09:00:00+01:00"),
+    ("2022-01-25T09:00:00z", "2022-01-25T09:00:00+00:00"),
     ("2022-01-25T09:00:00.5Z", "2022-01-25T09:00:00.500000+00:00"),
+    ("2022-01-25T09:00:00.5z", "2022-01-25T09:00:00.500000+00:00"),
     ("2022-01-25T09:00:00.1234567-0530", "2022-01-25T09:00:00.123456-05:30"),
     ("2022-01-25", "2022-01-25T00:00:00+00:00"),
 ])
@@ -61,6 +63,10 @@ def test_lazy_convert_to_datetime_unusual_formats(value, expected):
     (403, {"error": {"errors": ["x", {"reason": "userRateLimitExceeded"}]}}, True),
     (403, '{"error": {"errors": [{"reason": "forbidden"}]}}', False),
     (403, '{"error": {"errors": 5}}', False),
+    (403, '"Forbidden"', True),
+    (403, "null", True),
+    (403, "[]", True),
+    (403, None, False),
     (400, "[" * 100000 + "]" * 100000, False),
     (400, '{"error": {"message": "INVALID_PASSWORD"}}', False),
     (400, '{"error": {"message": "INVALID_REFRESH_TOKEN"}}', False),

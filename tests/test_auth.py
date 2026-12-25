@@ -4,7 +4,7 @@ from podpointclient.errors import APIError, ApiConnectionError
 from datetime import datetime, timedelta, timezone
 from timeit import repeat
 from unittest.mock import AsyncMock, MagicMock
-from podpointclient.errors import ApiConnectionError, ApiServerError, AuthError, MfaError, MfaInvalidCode, MfaRequired, SessionError
+from podpointclient.errors import ApiConnectionError, ApiServerError, ApiTimeoutError, AuthError, MfaError, MfaInvalidCode, MfaRequired, SessionError
 from podpointclient.helpers.auth import Auth
 import aiohttp
 import asyncio
@@ -815,3 +815,164 @@ async def test_refresh_token_is_url_encoded():
     assert request.kwargs["data"] == (
         "grant_type=refresh_token&refresh_token=a%2Bb%2Fc%3D%26d"
     )
+
+
+@pytest.mark.parametrize("mock_kwargs, status, expected_retry_after", [
+    ({"status": 403, "body": "<html>Blocked</html>", "content_type": "text/html", "headers": {"Retry-After": "45"}}, 403, 45.0),
+    ({"status": 403, "payload": "Forbidden", "headers": {"Retry-After": "30"}}, 403, 30.0),
+    ({"status": 403, "payload": None}, 403, None),
+    ({"status": 403, "payload": ["blocked"]}, 403, None),
+    ({"status": 408, "body": "timeout", "headers": {"Retry-After": "10"}}, 408, 10.0),
+    ({"status": 429, "payload": {"error": {"message": "TOO_MANY_ATTEMPTS_TRY_LATER"}}, "headers": {"Retry-After": "120"}}, 429, 120.0),
+    ({"status": 503, "body": "unavailable", "headers": {"Retry-After": "60"}}, 503, 60.0),
+])
+async def test_mfa_temporary_and_non_json_403_errors(mock_kwargs, status, expected_retry_after):
+    with aioresponses() as mock:
+        mock.post(MFA_START, **mock_kwargs)
+        mock.post(MFA_START, payload={"phoneResponseInfo": {"sessionInfo": "sms"}})
+        mock.post(MFA_FINALIZE, **mock_kwargs)
+        async with aiohttp.ClientSession() as session:
+            auth = mfa_pending_subject(session)
+            with pytest.raises(MfaError) as start_info:
+                await auth.async_start_mfa()
+            assert isinstance(start_info.value.__cause__, ApiServerError)
+            assert start_info.value.status == status
+
+            await auth.async_start_mfa()
+            with pytest.raises(ApiServerError) as complete_info:
+                await auth.async_complete_mfa("123456")
+
+    assert not isinstance(complete_info.value, AuthError)
+    assert complete_info.value.status == status
+    assert complete_info.value.retry_after == expected_retry_after
+    assert auth._mfa_session_info == "sms"
+
+
+async def test_mfa_json_403_object_raises_mfa_error():
+    with aioresponses() as mock:
+        mock.post(MFA_START, payload={"phoneResponseInfo": {"sessionInfo": "sms"}})
+        mock.post(MFA_FINALIZE, status=403, payload={"error": {"message": "PERMISSION_DENIED"}})
+        async with aiohttp.ClientSession() as session:
+            auth = mfa_pending_subject(session)
+            await auth.async_start_mfa()
+            with pytest.raises(MfaError) as exc_info:
+                await auth.async_complete_mfa("123456")
+
+    assert type(exc_info.value) is MfaError
+    assert exc_info.value.status == 403
+
+
+@pytest.mark.parametrize("mfa_info", [None, "bad", {}, ["not-a-dict"], [None]])
+async def test_malformed_mfa_info_raises_mfa_error(mfa_info):
+    with aioresponses() as m:
+        m.post(
+            f"{GOOGLE_BASE_URL}{PASSWORD_VERIFY}",
+            payload={"mfaPendingCredential": "pending", "mfaInfo": mfa_info},
+        )
+        async with aiohttp.ClientSession() as session:
+            auth = subject(session)
+            with pytest.raises(MfaError) as exc_info:
+                await auth.async_update_access_token()
+
+    assert exc_info.value.status == 200
+
+
+@pytest.mark.parametrize("phone_response", [
+    None,
+    "bad",
+    [],
+    {"sessionInfo": None},
+    {"sessionInfo": 123},
+    {"sessionInfo": ""},
+])
+async def test_malformed_phone_response_info_raises_mfa_error(phone_response):
+    with aioresponses() as m:
+        m.post(MFA_START, payload={"phoneResponseInfo": phone_response})
+        async with aiohttp.ClientSession() as session:
+            auth = mfa_pending_subject(session)
+            with pytest.raises(MfaError, match="Missing SMS session") as exc_info:
+                await auth.async_start_mfa()
+
+    assert exc_info.value.status == 200
+
+
+async def test_ensure_session_cancellation_clears_access_token_expiry():
+    with aioresponses() as m:
+        m.post(f"{GOOGLE_BASE_URL}{PASSWORD_VERIFY}", payload=AUTH_PAYLOAD)
+
+        async with aiohttp.ClientSession() as session:
+            auth = Auth(EMAIL, PASSWORD, session=None)
+            with patch.object(
+                auth, "_async_ensure_session", side_effect=[session, asyncio.CancelledError()]
+            ):
+                with pytest.raises(asyncio.CancelledError):
+                    await auth.async_update_access_token()
+
+            assert auth.access_token_expiry is None
+            assert auth.check_access_token() is False
+
+
+async def test_expires_in_overflow_raises_api_error():
+    with aioresponses() as m:
+        m.post(
+            f"{GOOGLE_TOKEN_BASE_URL}{TOKEN}",
+            payload={"id_token": "access", "refresh_token": "refresh", "expires_in": str(10**20)},
+        )
+        async with aiohttp.ClientSession() as session:
+            auth = expired_subject(session)
+            with pytest.raises(APIError, match="OverflowError") as exc_info:
+                await auth.async_update_access_token()
+
+    assert not isinstance(exc_info.value, AuthError)
+    assert exc_info.value.status == 200
+
+
+@pytest.mark.parametrize("bad_token", [None, "", 123, []])
+async def test_invalid_access_token_raises_api_error(bad_token):
+    with aioresponses() as m:
+        m.post(
+            f"{GOOGLE_TOKEN_BASE_URL}{TOKEN}",
+            payload={"id_token": bad_token, "refresh_token": "refresh", "expires_in": "3600"},
+        )
+        async with aiohttp.ClientSession() as session:
+            auth = expired_subject(session)
+            with pytest.raises(APIError) as exc_info:
+                await auth.async_update_access_token()
+
+    assert not isinstance(exc_info.value, AuthError)
+    assert exc_info.value.status == 200
+    assert auth.access_token == "1234"
+
+
+@pytest.mark.parametrize("bad_refresh", ["", 123, []])
+async def test_invalid_refresh_token_raises_api_error(bad_refresh):
+    with aioresponses() as m:
+        m.post(
+            f"{GOOGLE_TOKEN_BASE_URL}{TOKEN}",
+            payload={"id_token": "new", "refresh_token": bad_refresh, "expires_in": "3600"},
+        )
+        async with aiohttp.ClientSession() as session:
+            auth = expired_subject(session)
+            with pytest.raises(APIError) as exc_info:
+                await auth.async_update_access_token()
+
+    assert not isinstance(exc_info.value, AuthError)
+    assert exc_info.value.status == 200
+    assert auth.refresh_token == "1234"
+
+
+@pytest.mark.parametrize("timeout", [0, -1, float("nan"), float("inf"), float("-inf")])
+async def test_mfa_invalid_timeout_fails_without_a_request(timeout):
+    session = AsyncMock()
+    auth = Auth(EMAIL, PASSWORD, session=session, timeout=timeout)
+    auth._mfa_pending_credential = "pending"
+    auth._mfa_enrollment_id = "sms-factor"
+
+    with pytest.raises(ApiTimeoutError, match="Timeout error"):
+        await auth.async_start_mfa()
+
+    auth._mfa_session_info = "sms"
+    with pytest.raises(ApiTimeoutError, match="Timeout error"):
+        await auth.async_complete_mfa("123456")
+
+    session.post.assert_not_called()

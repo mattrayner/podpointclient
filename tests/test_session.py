@@ -79,6 +79,8 @@ async def test_session_json_error():
             assert exc_info.value.__cause__ is None
             assert not isinstance(exc_info.value, SessionError)
             assert exc_info.value.status == 200
+            assert session.user_id is None
+            assert session.session_id is None
 
 
 async def test_session_null_user_id():
@@ -101,7 +103,33 @@ async def test_session_null_user_id():
             assert not isinstance(exc_info.value, SessionError)
             assert exc_info.value.status == 200
             assert session.user_id is None
+            assert session.session_id is None
+            assert session.user_id is None
 
 
 def test_session_error_keeps_the_status():
     assert SessionError(503, "unavailable").status == 503
+
+
+@pytest.mark.parametrize("bad_user_id", [None, True, False, "", ".", "..", "   ", " . ", [], {}])
+async def test_session_rejects_invalid_user_id(bad_user_id):
+    session_response = {
+        "sessions": {
+            "id": "5678",
+            "user_id": bad_user_id,
+        }
+    }
+
+    with aioresponses() as m:
+        m.post(f'{API_BASE_URL}{SESSIONS}', payload=session_response)
+
+        async with aiohttp.ClientSession() as http_session:
+            session = Session(email='test@example.com', password='foo', access_token='1234', session=http_session)
+
+            with pytest.raises(APIError) as exc_info:
+                await session.create()
+
+            assert not isinstance(exc_info.value, SessionError)
+            assert exc_info.value.status == 200
+            assert session.user_id is None
+            assert session.session_id is None

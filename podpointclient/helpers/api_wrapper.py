@@ -1,5 +1,6 @@
 """Wrapper around calls to the pod point API"""
 import asyncio
+import math
 import re
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
@@ -165,8 +166,10 @@ class APIWrapper:
             params = {}
 
         try:
-            # As before, a timeout of zero or less fails without making a request
-            if self._timeout is not None and self._timeout <= 0:
+            # As before, a timeout that is not finite and positive fails without making a request
+            if self._timeout is not None and (
+                not math.isfinite(self._timeout) or self._timeout <= 0
+            ):
                 raise asyncio.TimeoutError()
 
             timeout = self.__request_timeout()

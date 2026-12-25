@@ -56,15 +56,22 @@ class Session:
                 _LOGGER.debug(redact(json))
 
             if json and json.get('sessions', None):
-                user_id = json['sessions']['user_id']
-                # Pod Point sends an int, but it is only used in URLs
-                self.user_id = str(user_id) if user_id is not None else None
-                if self.user_id is None:
+                sessions = json['sessions']
+                user_id = sessions['user_id']
+                session_id = sessions['id']
+                if (
+                    user_id is None
+                    or isinstance(user_id, bool)
+                    or not isinstance(user_id, (str, int))
+                    or str(user_id).strip() in ("", ".", "..")
+                ):
                     raise APIError(
                         "Unexpected session data from Pod Point",
                         status=self.response_status,
                     )
-                self.session_id = json['sessions']['id']
+                # Pod Point sends an int, but it is only used in URLs
+                self.user_id = str(user_id)
+                self.session_id = session_id
                 return_value = True
         except TypeError:
             raise APIError(

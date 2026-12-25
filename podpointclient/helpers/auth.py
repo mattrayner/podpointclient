@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import math
 import time
 from datetime import datetime, timedelta, timezone
 from typing import Any, Awaitable, Callable, Dict, NoReturn, Optional, Tuple, Union
@@ -10,8 +11,8 @@ from urllib.parse import urlencode
 import aiohttp
 
 from ..errors import (
-    APIError, ApiConnectionError, ApiServerError, AuthError, MfaError, MfaInvalidCode,
-    MfaRequired, SessionError
+    APIError, ApiConnectionError, ApiServerError, ApiTimeoutError, AuthError, MfaError,
+    MfaInvalidCode, MfaRequired, SessionError
 )
 from .session import Session
 from ..endpoints import (
@@ -19,7 +20,7 @@ from ..endpoints import (
     MFA_START, MFA_FINALIZE,
 )
 from .functions import HEADERS, async_read_json, is_temporary_error
-from .api_wrapper import APIWrapper, TIMEOUT
+from .api_wrapper import APIWrapper, TIMEOUT, _retry_after
 from .redact import debug_error_body, redact_body
 
 _LOGGER: logging.Logger = logging.getLogger(__name__)
@@ -153,16 +154,16 @@ class Auth():
                 )
 
                 self._report_refresh_token()
-            http_session = await self._async_ensure_session()
-            session = Session(
-                email=self.email,
-                password=self.password,
-                access_token=self.access_token,
-                session=http_session,
-                http_debug=self._http_debug,
-                timeout=self._timeout
-            )
             try:
+                http_session = await self._async_ensure_session()
+                session = Session(
+                    email=self.email,
+                    password=self.password,
+                    access_token=self.access_token,
+                    session=http_session,
+                    http_debug=self._http_debug,
+                    timeout=self._timeout
+                )
                 session_created = await session.create()
             except ApiConnectionError as exception:
                 # Discarding the token would mean signing in again on every call
@@ -276,6 +277,12 @@ class Auth():
                 raise MfaRequired()
             access_token = json[id_token_response]
             refresh_token = json[refresh_token_response]
+            if not isinstance(access_token, str) or not access_token:
+                raise ValueError("Invalid access token")
+            if refresh_token is not None and (
+                not isinstance(refresh_token, str) or not refresh_token
+            ):
+                raise ValueError("Invalid refresh token")
             lifetime = int(json[expires_in_response])
             # No more than half the lifetime, so a new token is never already stale
             margin = min(EXPIRY_MARGIN, max(lifetime, 0) // 2)
@@ -297,7 +304,7 @@ class Auth():
                 f"({type(exception).__name__})",
                 status=status
             ) from None
-        except (TypeError, ValueError) as exception:
+        except (TypeError, ValueError, OverflowError) as exception:
             status = response.status if response is not None else None
             raise APIError(
                 f"Error processing access token response ({status}). "
@@ -327,15 +334,23 @@ class Auth():
         self._mfa_pending_credential = None
         self._mfa_enrollment_id = None
         self._mfa_session_info = None
-        phone_factors = [
-            factor["mfaEnrollmentId"]
-            for factor in response.get("mfaInfo", [])
-            if factor.get("phoneInfo") and factor.get("mfaEnrollmentId")
-        ]
+        mfa_info = response.get("mfaInfo", [])
+        if not isinstance(mfa_info, list):
+            raise MfaError(200, "Expected exactly one enrolled SMS factor")
+        phone_factors = []
+        for factor in mfa_info:
+            if not isinstance(factor, dict):
+                raise MfaError(200, "Expected exactly one enrolled SMS factor")
+            enrollment_id = factor.get("mfaEnrollmentId")
+            if factor.get("phoneInfo") and isinstance(enrollment_id, str) and enrollment_id:
+                phone_factors.append(enrollment_id)
         if len(phone_factors) != 1:
             raise MfaError(200, "Expected exactly one enrolled SMS factor")
+        pending_credential = response.get("mfaPendingCredential")
+        if not isinstance(pending_credential, str) or not pending_credential:
+            raise MfaError(200, "Expected exactly one enrolled SMS factor")
         self._mfa_enrollment_id = phone_factors[0]
-        self._mfa_pending_credential = response["mfaPendingCredential"]
+        self._mfa_pending_credential = pending_credential
 
     async def async_start_mfa(self) -> None:
         """Request an SMS code after password sign-in raises MfaRequired."""
@@ -351,9 +366,13 @@ class Auth():
         except ApiServerError as exception:
             # Callers expect only MfaError when starting the challenge
             raise MfaError(exception.status, "Verification request failed") from exception
-        self._mfa_session_info = response.get("phoneResponseInfo", {}).get("sessionInfo")
-        if not self._mfa_session_info:
+        phone_info = response.get("phoneResponseInfo")
+        if not isinstance(phone_info, dict):
             raise MfaError(200, "Missing SMS session")
+        session_info = phone_info.get("sessionInfo")
+        if not isinstance(session_info, str) or not session_info:
+            raise MfaError(200, "Missing SMS session")
+        self._mfa_session_info = session_info
 
     async def async_complete_mfa(self, code: str) -> bool:
         """Verify the SMS code and create the Pod Point session."""
@@ -376,6 +395,10 @@ class Auth():
 
     async def _mfa_request(self, url: str, body: Dict[str, Any]) -> Dict[str, Any]:
         # MFA request and response bodies contain one-time credentials.
+        if self._timeout is not None and (
+            not math.isfinite(self._timeout) or self._timeout <= 0
+        ):
+            raise ApiTimeoutError("Timeout error contacting the verification service")
         try:
             session = await self._async_ensure_session()
             async with session.post(
@@ -384,18 +407,30 @@ class Auth():
                 timeout=aiohttp.ClientTimeout(total=self._timeout),
                 allow_redirects=False,
             ) as response:
+                headers = getattr(response, "headers", None) or {}
+                retry_after = _retry_after(headers.get("Retry-After"))
                 # Rate limiting and server errors are worth retrying, whatever the body
                 if is_temporary_error(response.status, None):
-                    raise ApiServerError(response.status, "Verification request failed")
+                    raise ApiServerError(
+                        response.status, "Verification request failed", retry_after=retry_after
+                    )
                 try:
                     payload = await response.json()
                 except (ValueError, aiohttp.ContentTypeError):
-                    raise MfaError(response.status, "Invalid verification response") from None
+                    payload = None
+                    if response.status != 403:
+                        raise MfaError(response.status, "Invalid verification response") from None
                 if not isinstance(payload, dict):
+                    if response.status == 403:
+                        raise ApiServerError(
+                            response.status, "Verification request failed", retry_after=retry_after
+                        )
                     raise MfaError(response.status, "Invalid verification response")
                 if response.status != 200:
                     if is_temporary_error(response.status, payload):
-                        raise ApiServerError(response.status, "Verification request failed")
+                        raise ApiServerError(
+                            response.status, "Verification request failed", retry_after=retry_after
+                        )
                     error = payload.get("error")
                     if isinstance(error, dict) and error.get("message") == "INVALID_CODE":
                         raise MfaInvalidCode(response.status, "Incorrect verification code")
