@@ -9,7 +9,7 @@ from urllib.parse import quote
 
 import aiohttp
 
-from ..errors import APIError, ApiConnectionError
+from ..errors import APIError, ApiConnectionError, ApiTimeoutError
 from .redact import redact_text
 
 
@@ -56,7 +56,13 @@ async def async_read_json_value(response: aiohttp.ClientResponse) -> Any:
             f"Invalid JSON in response ({response.status}) from Pod Point",
             status=response.status
         ) from exception
-    except (aiohttp.ClientError, asyncio.TimeoutError) as exception:
+    # Before ClientError, as aiohttp's timeouts are both
+    except asyncio.TimeoutError as exception:
+        raise ApiTimeoutError(
+            f"Timeout reading response from Pod Point - {redact_text(exception)}",
+            status=response.status
+        ) from None
+    except aiohttp.ClientError as exception:
         raise ApiConnectionError(
             f"Error reading response from Pod Point - {redact_text(exception)}",
             status=response.status

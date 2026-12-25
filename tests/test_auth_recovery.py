@@ -2,7 +2,7 @@
 import asyncio
 from datetime import datetime, timedelta, timezone
 from email.utils import format_datetime
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import aiohttp
 from aioresponses import CallbackResult, aioresponses
@@ -15,7 +15,7 @@ from podpointclient.endpoints import (
     SESSIONS, TOKEN,
 )
 from podpointclient.errors import (
-    APIError, ApiConnectionError, ApiServerError, AuthError, SessionError
+    APIError, ApiConnectionError, ApiServerError, ApiTimeoutError, AuthError, SessionError
 )
 from podpointclient.helpers.api_wrapper import APIWrapper
 from podpointclient.helpers.auth import Auth
@@ -400,3 +400,14 @@ async def test_bad_api_key_keeps_the_refresh_token(message):
     assert type(exc_info.value) is APIError
     assert exc_info.value.status == 400
     assert auth.refresh_token == "saved"
+
+
+@pytest.mark.parametrize("failure", [asyncio.TimeoutError(), aiohttp.ServerTimeoutError()])
+async def test_a_timeout_reading_a_writes_reply(mock, client, failure):
+    mock.put(LEGACY, payload={})
+
+    with patch.object(aiohttp.ClientResponse, "json", side_effect=failure), \
+            patch.object(client.auth, "async_update_access_token", AsyncMock()), \
+            patch.object(type(client.auth), "user_id", "1234"):
+        with pytest.raises(ApiTimeoutError):
+            await client.async_set_charge_override(pod(), hours=1)
