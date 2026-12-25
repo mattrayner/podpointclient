@@ -64,6 +64,7 @@ def _is_rejection(exception: APIError, *statuses: int) -> bool:
         exception, (ApiConnectionError, AuthError, SessionError)
     )
 
+_Result = TypeVar("_Result")
 _Item = TypeVar("_Item", Pod, Charge)
 # The objects on a page, how many entries it held (None if it had no list), and the
 # total number of pages if the response said
@@ -860,17 +861,18 @@ class PodPointClient:
             # Writes are safe to repeat, as a 401 was not acted on
             if exception.status != 401 or isinstance(exception, ApiConnectionError):
                 raise
+            if not await self._signing_in(self.auth.async_replace_rejected_token(token)):
+                raise
 
-        await self._signing_in(self.auth.async_replace_rejected_token(token))
         return await send(
             headers=auth_headers(access_token=self.auth.access_token), **kwargs
         )
 
     @staticmethod
-    async def _signing_in(attempt: Awaitable[Any]) -> None:
+    async def _signing_in(attempt: Awaitable[_Result]) -> _Result:
         """Await a sign in, so that its status is not taken for the endpoint's own"""
         try:
-            await attempt
+            return await attempt
         except (ApiConnectionError, AuthError, SessionError):
             raise
         except APIError as exception:

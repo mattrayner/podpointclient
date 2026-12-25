@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import time
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Dict, NoReturn, Optional, Tuple, Union
 from urllib.parse import urlencode
@@ -25,6 +26,8 @@ _LOGGER: logging.Logger = logging.getLogger(__package__)
 
 # Seconds before the real expiry at which an access token is replaced
 EXPIRY_MARGIN = 60
+# Seconds within which a rejected replacement token is not itself replaced
+REPLACEMENT_INTERVAL = 300
 
 class Auth():
     """Manages authentication lifecycle for a user"""
@@ -45,6 +48,8 @@ class Auth():
         self._on_refresh_token: Optional[Callable[[str], None]] = on_refresh_token
         self._reported_refresh_token: Optional[str] = refresh_token
         self._token_lock = asyncio.Lock()
+        # The last token which replaced a rejected one, and when
+        self._replacement: Optional[Tuple[Optional[str], float]] = None
         self._mfa_pending_credential: Optional[str] = None
         self._mfa_enrollment_id: Optional[str] = None
         self._mfa_session_info: Optional[str] = None
@@ -91,14 +96,23 @@ class Auth():
                 return True
             return await self._async_update_session()
 
-    async def async_replace_rejected_token(self, rejected_token: Optional[str]) -> None:
-        """Get a new access token, after Pod Point rejected the one that was sent."""
+    async def async_replace_rejected_token(self, rejected_token: Optional[str]) -> bool:
+        """Get a new access token, after Pod Point rejected the one that was sent.
+
+        False if that token was itself a recent replacement, as an endpoint which
+        rejects every token would otherwise mean signing in on every call."""
         async with self._token_lock:
             # A different token means that another request has already replaced it
             if self.access_token == rejected_token:
+                if self._replacement is not None:
+                    token, replaced_at = self._replacement
+                    if token == rejected_token and time.monotonic() - replaced_at < REPLACEMENT_INTERVAL:
+                        return False
                 self.access_token_expiry = None
             if not self.check_access_token():
                 await self._async_update_session()
+                self._replacement = (self.access_token, time.monotonic())
+            return True
 
     async def _async_update_session(self) -> bool:
         try:

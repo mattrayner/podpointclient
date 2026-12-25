@@ -2,6 +2,7 @@
 import asyncio
 from datetime import datetime, timedelta, timezone
 from email.utils import format_datetime
+from unittest.mock import patch
 
 import aiohttp
 from aioresponses import CallbackResult, aioresponses
@@ -197,6 +198,35 @@ async def test_a_blocked_page_which_is_not_utf_8(mock, client, url):
         await client.async_get_smart_charging_status(pod())
 
     assert exc_info.value.status == 403
+
+
+async def test_an_endpoint_which_always_rejects_only_refreshes_once_in_a_while(mock, client):
+    mock.post(REFRESH, payload=refresh_payload("second"))
+    mock.post(REFRESH, payload=refresh_payload("third"))
+    mock.get(CONTROLS, repeat=True, **UNAUTHORIZED)
+
+    async def poll():
+        with pytest.raises(APIError) as exc_info:
+            await client.async_get_smart_charging_status(pod())
+        assert exc_info.value.status == 401
+
+    with patch("podpointclient.helpers.auth.time") as clock:
+        clock.monotonic.return_value = 1000.0
+        await poll()
+        clock.monotonic.return_value = 1299.0
+        await poll()
+        await poll()
+        assert posts(mock, REFRESH) == 1
+        assert posts(mock, SESSION) == 2
+
+        clock.monotonic.return_value = 1300.0
+        await poll()
+
+    assert posts(mock, REFRESH) == 2
+    assert sent_tokens(mock, "GET", CONTROLS) == [
+        f"Bearer {token}"
+        for token in ("first", "second", "second", "second", "second", "third")
+    ]
 
 
 async def test_rejected_credentials_after_a_401_do_not_trigger_a_403_fallback(mock, client):
