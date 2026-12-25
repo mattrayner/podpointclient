@@ -38,6 +38,13 @@ PUBLIC_NAME_PARENTS = {"model", "status", "statuses", "make", "socket", "error",
 TEXT_PATTERNS = [
     # Userinfo in URLs, including single-label hosts like squid:3128
     (re.compile(r"(https?://)[^/?#\s]+@", re.IGNORECASE), rf"\1{REDACTED}@"),
+    # The same in an encoded URL
+    (
+        re.compile(
+            r"(https?%3A%2F%2F)(?:[^/?#\s%]|%(?!2F|3F|23|40))+%40", re.IGNORECASE
+        ),
+        rf"\1{REDACTED}%40",
+    ),
     # Query strings (including %3F-encoded) can hold keys and tokens
     (
         re.compile(
@@ -51,7 +58,8 @@ TEXT_PATTERNS = [
         re.compile(
             r"((?:refresh_token|refreshToken|access_token|accessToken|id_token|idToken"
             r"|client_secret|password|key|mfaPendingCredential|mfaEnrollmentId"
-            r"|sessionInfo|sessionId|session_id|\bcode)=)[^&\s'\"]+",
+            r"|sessionInfo|sessionId|session_id|token"
+            r"|(?:\b|(?<=%3F)|(?<=%26))code)=)[^&\s'\"]+",
             re.IGNORECASE,
         ),
         rf"\1{REDACTED}",
@@ -61,7 +69,7 @@ TEXT_PATTERNS = [
         re.compile(
             r"((?:refresh_?token|access_?token|id_?token|client_secret|password|key"
             r"|mfaPendingCredential|mfaEnrollmentId|sessionInfo|session_?id"
-            r"|(?:\b|(?<=%3F)|(?<=%26))code)%3D)(?:[^&\s'\"%]|%(?!26))+",
+            r"|token|(?:\b|(?<=%3F)|(?<=%26))code)%3D)(?:[^&\s'\")%]|%(?!26))+",
             re.IGNORECASE,
         ),
         rf"\1{REDACTED}",

@@ -1,7 +1,9 @@
 """PodPoint Basic API Client."""
 import asyncio
 import logging
-from typing import Awaitable, Callable, Dict, Any, List, Optional, Set, Tuple, TypeVar, Union
+from typing import (
+    Any, Awaitable, Callable, Dict, FrozenSet, List, Optional, Set, Tuple, TypeVar, Union
+)
 from datetime import datetime, timedelta, timezone
 
 import aiohttp
@@ -773,7 +775,7 @@ class PodPointClient:
                 try:
                     if await self.async_get_smart_charging_status(pod) == desired:
                         return True
-                except (AuthError, SessionError):
+                except (ApiConnectionError, AuthError, SessionError):
                     raise
                 except APIError:
                     pass
@@ -884,7 +886,7 @@ class PodPointClient:
         partial list is never returned."""
         items: List[_Item] = []
         seen: Set[int] = set()
-        previous_ids: Set[int] = set()
+        pages_seen: Set[FrozenSet[int]] = {frozenset()}
         page = 1
         any_skipped = False
 
@@ -902,11 +904,11 @@ class PodPointClient:
             # Results can also repeat as new ones are added while reading, so a page
             # which could not all be read is only the same if its ids are
             repeated = bool(new_items) and not adds_ids and (
-                len(new_items) == raw_count or ids == previous_ids
+                len(new_items) == raw_count or frozenset(ids) in pages_seen
             )
             if page_count is None and page > 1 and ids and repeated:
                 break
-            previous_ids = ids
+            pages_seen.add(frozenset(ids))
 
             for item in new_items:
                 if item.id is not None:
@@ -963,14 +965,17 @@ class PodPointClient:
 
     @staticmethod
     async def _signing_in(attempt: Awaitable[_Result]) -> _Result:
-        """Await a sign in, so that its status is not taken for the endpoint's own"""
+        """Await a sign in, so that its status is not taken for the endpoint's own.
+
+        A connection error is never a rejection, and nothing was sent to the endpoint"""
         try:
             return await attempt
         except (ApiConnectionError, AuthError, SessionError):
             raise
         except APIError as exception:
-            raise APIError(
-                f"Unable to sign in ({type(exception).__name__}, status {exception.status})"
+            raise ApiConnectionError(
+                f"Unable to sign in ({type(exception).__name__}, status {exception.status})",
+                status=exception.status
             ) from None
 
     def _url_from_path(self, path: str, base: str = API_BASE_URL) -> str:

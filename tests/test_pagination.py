@@ -154,6 +154,11 @@ async def test_ignored_page_with_an_unread_result_stops(client):
     assert await get_all(client, "charges", [page, page]) == [1]
 
 
+async def test_cycling_pages_with_unread_results_stop(client):
+    one, two = body("charges", [1, None]), body("charges", [2, None])
+    assert await get_all(client, "charges", [one, two, one]) == [1, 2]
+
+
 async def test_page_count_of_zero_is_not_believed(client):
     pages = [body("charges", [1, 2], 0), body("charges", [3], 0)]
     assert await get_all(client, "charges", pages) == [1, 2, 3]

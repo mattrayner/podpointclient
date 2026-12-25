@@ -374,10 +374,20 @@ def test_unit_ids_of_a_user_and_a_charge():
     }
 
 
-@pytest.mark.parametrize("name", ["key", "code", "access_token", "refreshToken", "sessionId"])
+@pytest.mark.parametrize("name", ["key", "code", "token", "access_token", "refreshToken", "sessionId"])
 def test_encoded_query_of_an_encoded_url(name):
     text = f"to=https%3A%2F%2Fa.com%2Funits%2F99%3Fa%3D1%26{name}%3Dabc%2Fdef%26b%3D2"
     assert redact_text(text) == (
         f"to=https%3A%2F%2Fa.com%2Funits%2F{REDACTED}%3Fa%3D1%26{name}%3D{REDACTED}%26b%3D2"
     )
     assert redact_text(f"{name}=abc%26def") == f"{name}={REDACTED}"
+
+
+def test_partly_encoded_url_and_encoded_userinfo():
+    assert redact_text("to=https%3A%2F%2Fa.com%3Fcode=abc%26b=2") == (
+        f"to=https%3A%2F%2Fa.com%3Fcode={REDACTED}"
+    )
+    assert redact_text("to=https%3A%2F%2Falice%3Aabc%40squid%3A3128%2Fx") == (
+        f"to=https%3A%2F%2F{REDACTED}%40squid%3A3128%2Fx"
+    )
+    assert redact_text("(key%3Dabc) next") == f"(key%3D{REDACTED}) next"

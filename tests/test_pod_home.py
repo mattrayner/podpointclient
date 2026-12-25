@@ -350,10 +350,19 @@ async def test_set_smart_charging_raises_400_when_state_does_not_match(client, p
         assert exc_info.value.status == 400
 
 
-async def test_set_smart_charging_raises_original_400_when_followup_get_fails(client, pod_home):
+async def test_set_smart_charging_raises_a_server_error_from_the_followup_get(client, pod_home):
     with aioresponses() as m:
         m.patch(CONTROLS, status=400, payload={"message": "Request failed with status code 400"})
         m.get(CONTROLS, status=500, body="Server error")
+        with pytest.raises(ApiServerError) as exc_info:
+            await client.async_set_smart_charging(pod_home, False)
+        assert exc_info.value.status == 500
+
+
+async def test_set_smart_charging_raises_the_400_if_the_status_is_not_known(client, pod_home):
+    with aioresponses() as m:
+        m.patch(CONTROLS, status=400, payload={"message": "Request failed with status code 400"})
+        m.get(CONTROLS, status=422, payload={})
         with pytest.raises(APIError) as exc_info:
             await client.async_set_smart_charging(pod_home, False)
         assert exc_info.value.status == 400
