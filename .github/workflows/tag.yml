@@ -9,23 +9,20 @@ permissions:
   contents: read
 
 jobs:
-  build:
+  tests:
     runs-on: "ubuntu-latest"
-    name: Test and build
+    name: Run tests (Python ${{ matrix.python-version }})
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12", "3.13", "3.14", "3.15"]
     steps:
       - name: Check out code from GitHub
         uses: "actions/checkout@v7"
       - name: Setup Python
         uses: "actions/setup-python@v7"
         with:
-          python-version: "3.13"
-      - name: Check the tag matches the package version
-        run: |
-          version=$(python3 -c "exec(open('podpointclient/version.py').read()); print(__version__)")
-          if [ "$version" != "$GITHUB_REF_NAME" ]; then
-            echo "Tag $GITHUB_REF_NAME does not match version $version"
-            exit 1
-          fi
+          python-version: ${{ matrix.python-version }}
       - name: Install requirements
         run: python3 -m pip install -r requirements_test.txt -r requirements_release.txt
       - name: Check for lint errors
@@ -52,10 +49,38 @@ jobs:
       - name: Archive code coverage results
         uses: actions/upload-artifact@v7
         with:
-          name: code-coverage-report
+          name: code-coverage-report-${{ matrix.python-version }}
           path: htmlcov/*
+
+  build:
+    runs-on: "ubuntu-latest"
+    name: Build
+    steps:
+      - name: Check out code from GitHub
+        uses: "actions/checkout@v7"
+        with:
+          fetch-depth: 0 # the history of main is needed below
+      - name: Setup Python
+        uses: "actions/setup-python@v7"
+        with:
+          python-version: "3.13"
+      - name: Check the tag matches the package version
+        run: |
+          version=$(python3 -c "exec(open('podpointclient/version.py').read()); print(__version__)")
+          if [ "$version" != "$GITHUB_REF_NAME" ]; then
+            echo "Tag $GITHUB_REF_NAME does not match version $version"
+            exit 1
+          fi
+      - name: Check the tagged commit is on main
+        run: |
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "Tag $GITHUB_REF_NAME is not on main"
+            exit 1
+          fi
       - name: Build release package
-        run: python3 -m pip install build && make package
+        run: |
+          python3 -m pip install -r requirements_build.txt
+          python3 -m build
       - name: Upload release package
         uses: actions/upload-artifact@v7
         with:
@@ -66,7 +91,7 @@ jobs:
   publish:
     runs-on: "ubuntu-latest"
     name: Publish to PyPI
-    needs: build
+    needs: [tests, build]
     environment: pypi
     permissions:
       id-token: write # PyPI trusted publishing

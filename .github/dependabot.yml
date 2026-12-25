@@ -1,0 +1,18 @@
+version: 2
+updates:
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "monthly"
+    groups:
+      github-actions:
+        patterns: ["*"]
+  - package-ecosystem: "pip"
+    directory: "/"
+    schedule:
+      interval: "monthly"
+    # Leave the minimum versions alone unless an update needs them raised
+    versioning-strategy: increase-if-necessary
+    groups:
+      pip:
+        patterns: ["*"]

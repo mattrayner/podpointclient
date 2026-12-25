@@ -1,0 +1,33 @@
+name: Newest dependencies
+
+on:
+  schedule:
+    - cron: "0 6 * * 1" # Mondays
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: "ubuntu-latest"
+    name: Run tests (Python ${{ matrix.python-version }})
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12", "3.13", "3.14", "3.15"]
+    steps:
+      - name: Check out code from GitHub
+        uses: "actions/checkout@v7"
+      - name: Setup Python
+        uses: "actions/setup-python@v7"
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install requirements
+        # The 4.0.0 alphas are from 2019, older than the current 3.x releases
+        run: |
+          python3 -m pip install -r requirements_test.txt
+          python3 -m pip install --upgrade --pre "aiohttp!=4.0.0a0,!=4.0.0a1"
+          python3 -m pip show aiohttp
+      - name: Run tests
+        run: python3 -m pytest --timeout=9
