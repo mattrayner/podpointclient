@@ -10,7 +10,7 @@
 * Raise an error, rather than returning only part of the results, when nothing on a full page can be read and Pod Point do not say how many pages there are
 * A failure to sign in because of an unexpected reply raises `ApiConnectionError`, with its status, rather than `APIError` without one
 * Schedule days sent as text are understood when setting a schedule
-* Redact more from debug logs: unit IDs, encoded URLs, cookies, proxy credentials and non-JSON error bodies. Errors no longer include the content which could not be read
+* Redact more from debug logs: vehicle and unit IDs, encoded URLs, cookies, proxy credentials and non-JSON error bodies. Errors no longer include the content which could not be read
 * Loggers are named after their modules. `podpointclient` still controls all of them
 
 ## 2.2.1

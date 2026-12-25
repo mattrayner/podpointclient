@@ -19,13 +19,14 @@ SENSITIVE_KEYS = {
     "mfapendingcredential", "mfaenrollmentid",
     "userid", "unitid", "uid", "uuid", "localid", "ppid", "serialnumber",
     "registration", "registrationnumber", "vehicleregistration", "vin",
+    "enodeuserid", "enodevehicleid", "vehicleregistrationplate",
 }
 
 SENSITIVE_SUFFIXES = ("token", "secret", "password", "cookie")
 
 # Objects whose own 'id' identifies the user, their session or their unit. The pod of a
 # charge has the id of its unit
-SENSITIVE_ID_PARENTS = {"users", "sessions", "unit", "pod"}
+SENSITIVE_ID_PARENTS = {"users", "sessions", "unit", "pod", "vehicle", "vehiclelinks"}
 
 # Wrapper keys which pass their parent context down to children
 TRANSPARENT_PARENTS = {"data"}
