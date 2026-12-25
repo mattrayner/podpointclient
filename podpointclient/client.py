@@ -83,7 +83,8 @@ def _page(items: List[_Item], response: Optional[Dict[str, Any]], key: str) -> "
     return (
         items,
         len(raw_items) if isinstance(raw_items, list) else None,
-        page_count if type(page_count) is int else None,  # pylint: disable=unidiomatic-typecheck
+        # pylint: disable-next=unidiomatic-typecheck
+        page_count if type(page_count) is int and page_count > 0 else None,
         isinstance(raw_items, list) and sum(item is not None for item in raw_items) > len(items),
     )
 
@@ -883,6 +884,7 @@ class PodPointClient:
         partial list is never returned."""
         items: List[_Item] = []
         seen: Set[int] = set()
+        previous_ids: Set[int] = set()
         page = 1
         any_skipped = False
 
@@ -897,9 +899,14 @@ class PodPointClient:
             ids = {item.id for item in new_items if item.id is not None}
             adds_ids = not ids <= seen
             # Without page_count, the same results again means that `page` was ignored.
-            # With it, results can repeat as new ones are added while reading
-            if page_count is None and page > 1 and ids and not adds_ids:
+            # Results can also repeat as new ones are added while reading, so a page
+            # which could not all be read is only the same if its ids are
+            repeated = bool(new_items) and not adds_ids and (
+                len(new_items) == raw_count or ids == previous_ids
+            )
+            if page_count is None and page > 1 and ids and repeated:
                 break
+            previous_ids = ids
 
             for item in new_items:
                 if item.id is not None:
@@ -913,13 +920,11 @@ class PodPointClient:
             if page_count is not None:
                 if page >= page_count:
                     break
-            elif page_size is None or raw_count < page_size or (new_items and not adds_ids):
+            elif page_size is None or raw_count < page_size or repeated:
                 break
             elif not new_items:
                 # Nothing shows whether there are more pages, or if `page` was ignored
-                if items:
-                    raise APIError("Unable to read a page of results from Pod Point")
-                break
+                raise APIError("Unable to read any result on a page from Pod Point")
             if page >= MAX_PAGES:
                 raise APIError("Pod Point returned too many pages of results")
             page += 1

@@ -364,3 +364,20 @@ def test_error_data_wrapper_still_redacts_name():
     assert redact({"error": {"data": {"name": "Alice Smith"}}}) == {
         "error": {"data": {"name": REDACTED}}
     }
+
+
+def test_unit_ids_of_a_user_and_a_charge():
+    data = {"users": {"unit": {"id": 1, "pod": {"id": 1}}}, "charges": [{"id": 5, "pod": {"id": 1}}]}
+    assert redact(data) == {
+        "users": {"unit": {"id": REDACTED, "pod": {"id": REDACTED}}},
+        "charges": [{"id": 5, "pod": {"id": REDACTED}}],
+    }
+
+
+@pytest.mark.parametrize("name", ["key", "code", "access_token", "refreshToken", "sessionId"])
+def test_encoded_query_of_an_encoded_url(name):
+    text = f"to=https%3A%2F%2Fa.com%2Funits%2F99%3Fa%3D1%26{name}%3Dabc%2Fdef%26b%3D2"
+    assert redact_text(text) == (
+        f"to=https%3A%2F%2Fa.com%2Funits%2F{REDACTED}%3Fa%3D1%26{name}%3D{REDACTED}%26b%3D2"
+    )
+    assert redact_text(f"{name}=abc%26def") == f"{name}={REDACTED}"

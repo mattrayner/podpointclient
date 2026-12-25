@@ -121,14 +121,14 @@ async def test_unreadable_later_page_without_page_count_raises_api_error(client)
     with aioresponses() as m:
         m.get(url("charges", 1), payload=pages[0])
         m.get(url("charges", 2), payload=pages[1])
-        with pytest.raises(APIError, match="Unable to read a page"):
+        with pytest.raises(APIError, match="Unable to read any result on a page"):
             await client.async_get_all_charges(perpage=2)
 
 
 async def test_null_later_page_without_page_count_raises_api_error(client):
     """Rather than returning only the pages before it"""
     pages = [body("charges", [1, 2]), body("charges", [None, None]), body("charges", [3])]
-    with pytest.raises(APIError, match="Unable to read a page"):
+    with pytest.raises(APIError, match="Unable to read any result on a page"):
         await get_all(client, "charges", pages)
 
 
@@ -138,8 +138,25 @@ async def test_unreadable_last_page_without_page_count_is_skipped(client):
     assert await get_all(client, "charges", pages) == [1, 2]
 
 
-async def test_all_null_page_without_page_count_stops_after_one_page(client):
-    assert await get_all(client, "charges", [body("charges", [None, None])]) == []
+async def test_all_null_page_without_page_count_is_not_an_empty_list(client):
+    with pytest.raises(APIError, match="Unable to read any result on a page"):
+        await get_all(client, "charges", [body("charges", [None, None])])
+
+
+@pytest.mark.parametrize("unread", [None, {"id": 9, "location": "x"}])
+async def test_a_repeat_beside_an_unread_result_does_not_end_the_list(client, unread):
+    pages = [body("charges", [1, 2]), {"charges": [{"id": 2}, unread]}, body("charges", [3])]
+    assert await get_all(client, "charges", pages) == [1, 2, 3]
+
+
+async def test_ignored_page_with_an_unread_result_stops(client):
+    page = body("charges", [1, None])
+    assert await get_all(client, "charges", [page, page]) == [1]
+
+
+async def test_page_count_of_zero_is_not_believed(client):
+    pages = [body("charges", [1, 2], 0), body("charges", [3], 0)]
+    assert await get_all(client, "charges", pages) == [1, 2, 3]
 
 
 @pytest.mark.parametrize("bad_id", [{}, [], True])

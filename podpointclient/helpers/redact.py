@@ -23,8 +23,9 @@ SENSITIVE_KEYS = {
 
 SENSITIVE_SUFFIXES = ("token", "secret", "password", "cookie")
 
-# Objects whose own 'id' identifies the user or their session
-SENSITIVE_ID_PARENTS = {"users", "sessions"}
+# Objects whose own 'id' identifies the user, their session or their unit. The pod of a
+# charge has the id of its unit
+SENSITIVE_ID_PARENTS = {"users", "sessions", "unit", "pod"}
 
 # Wrapper keys which pass their parent context down to children
 TRANSPARENT_PARENTS = {"data"}
@@ -51,6 +52,16 @@ TEXT_PATTERNS = [
             r"((?:refresh_token|refreshToken|access_token|accessToken|id_token|idToken"
             r"|client_secret|password|key|mfaPendingCredential|mfaEnrollmentId"
             r"|sessionInfo|sessionId|session_id|\bcode)=)[^&\s'\"]+",
+            re.IGNORECASE,
+        ),
+        rf"\1{REDACTED}",
+    ),
+    # The same in an encoded URL, where %26 separates the values
+    (
+        re.compile(
+            r"((?:refresh_?token|access_?token|id_?token|client_secret|password|key"
+            r"|mfaPendingCredential|mfaEnrollmentId|sessionInfo|session_?id"
+            r"|(?:\b|(?<=%3F)|(?<=%26))code)%3D)(?:[^&\s'\"%]|%(?!26))+",
             re.IGNORECASE,
         ),
         rf"\1{REDACTED}",
