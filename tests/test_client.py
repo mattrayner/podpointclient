@@ -183,28 +183,16 @@ async def test_async_get_all_pods_response():
             "user_id": "1234"
         }
     }
-    pods_response = {
-        "pods": [
-            json.load(open('./tests/fixtures/complete_pod.json')),
-            json.load(open('./tests/fixtures/complete_pod.json')),
-            json.load(open('./tests/fixtures/complete_pod.json')),
-            json.load(open('./tests/fixtures/complete_pod.json')),
-            json.load(open('./tests/fixtures/complete_pod.json'))
-        ]
-    }
-    pods_response_short = {
-        "pods": [
-            json.load(open('./tests/fixtures/complete_pod.json')),
-            json.load(open('./tests/fixtures/complete_pod.json')),
-            json.load(open('./tests/fixtures/complete_pod.json'))
-        ]
-    }
+    pod = json.load(open('./tests/fixtures/complete_pod.json'))
+    pods_response = {"pods": [dict(pod, id=number) for number in range(1, 6)]}
+    pods_response_2 = {"pods": [dict(pod, id=number) for number in range(6, 11)]}
+    pods_response_short = {"pods": [dict(pod, id=number) for number in range(11, 14)]}
 
     with aioresponses() as m:
         m.post(f'{GOOGLE_BASE_URL}{PASSWORD_VERIFY}', payload=auth_response)
         m.post(f'{API_BASE_URL}{SESSIONS}', payload=session_response)
         m.get(f'{API_BASE_URL}{USERS}/1234{PODS}?include=statuses,price,model,unit_connectors,charge_schedules,charge_override&perpage=5&page=1', payload=pods_response)
-        m.get(f'{API_BASE_URL}{USERS}/1234{PODS}?include=statuses,price,model,unit_connectors,charge_schedules,charge_override&perpage=5&page=2', payload=pods_response)
+        m.get(f'{API_BASE_URL}{USERS}/1234{PODS}?include=statuses,price,model,unit_connectors,charge_schedules,charge_override&perpage=5&page=2', payload=pods_response_2)
         m.get(f'{API_BASE_URL}{USERS}/1234{PODS}?include=statuses,price,model,unit_connectors,charge_schedules,charge_override&perpage=5&page=3', payload=pods_response_short)
 
         async with aiohttp.ClientSession() as session:
@@ -244,6 +232,9 @@ async def test_async_get_all_pods_response_with_includes_overridden_and_timestam
             json.load(open('./tests/fixtures/complete_pod.json'))
         ]
     }
+
+    for number, pod in enumerate(pods_response["pods"] + pods_response_short["pods"], start=1):
+        pod["id"] = number
 
     with aioresponses() as m:
         m.post(f'{GOOGLE_BASE_URL}{PASSWORD_VERIFY}', payload=auth_response)
@@ -288,6 +279,9 @@ async def test_async_get_all_pods_response_with_includes_empty_and_timestamp():
             json.load(open('./tests/fixtures/complete_pod.json'))
         ]
     }
+
+    for number, pod in enumerate(pods_response["pods"] + pods_response_short["pods"], start=1):
+        pod["id"] = number
 
     with aioresponses() as m:
         m.post(f'{GOOGLE_BASE_URL}{PASSWORD_VERIFY}', payload=auth_response)
@@ -588,6 +582,12 @@ async def test_async_get_all_charges_response():
     }
     charges_reponse_large = json.load(open('./tests/fixtures/large_charges.json'))
     charges_reponse_small_page_2 = json.load(open('./tests/fixtures/small_charges_page_2.json'))
+    charges_reponse_small_page_2['meta'] = dict(charges_reponse_large['meta'])
+
+    for number, charge in enumerate(
+        charges_reponse_large["charges"] + charges_reponse_small_page_2["charges"], start=1
+    ):
+        charge["id"] = number
 
     with aioresponses() as m:
         m.post(f'{GOOGLE_BASE_URL}{PASSWORD_VERIFY}', payload=auth_response)
@@ -1087,8 +1087,10 @@ async def test_get_all_accepts_a_string_perpage(method, perpage):
     async with aiohttp.ClientSession() as session:
         client = PodPointClient(username="1233", password="1234", session=session)
 
-        with patch.object(client, f"async_get_{method}", AsyncMock(return_value=[1])) as get:
-            assert await getattr(client, f"async_get_all_{method}")(perpage=perpage) == [1]
+        item = Mock(id=1)
+        page = AsyncMock(return_value=([item], 1, None))
+        with patch.object(client, f"_async_get_{method}_page", page) as get:
+            assert await getattr(client, f"async_get_all_{method}")(perpage=perpage) == [item]
             assert get.await_count == 1
 
 
@@ -1351,3 +1353,40 @@ async def test_pod_home_smart_charging_overrides_and_manual_schedules():
                 assert schedules[0].is_active is True
                 assert await client.async_set_basic_charge_mode_always_on(pod) is True
                 assert await client.async_set_basic_charge_mode_scheduled(pod) is True
+
+
+def week():
+    return [
+        {"start_day": day, "end_day": day % 7 + 1 if day > 5 else day,
+         "start_time": f"0{day}:00:00", "end_time": f"1{day}:00:00",
+         "uid": str(day), "status": {"is_active": day % 2 == 0}}
+        for day in range(1, 8)
+    ]
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+async def test_schedule_data_keeps_each_days_times(enabled):
+    expected = [
+        {key: value for key, value in day.items() if key != "uid"}
+        | {"status": {"is_active": enabled}}
+        for day in week()
+    ]
+    async with aiohttp.ClientSession() as session:
+        client = PodPointClient(username="1233", password="1234", session=session)
+        pod = Pod(data={"charge_schedules": week()[::-1]})
+        assert client._schedule_data(enabled=enabled, pod=pod) == {"data": expected}
+
+
+@pytest.mark.parametrize("schedules", [
+    week()[:6],
+    week() + week()[:1],
+    week()[:6] + week()[:1],
+    week()[:6] + [dict(week()[6], end_time=None)],
+])
+async def test_schedule_data_copies_the_first_day_of_an_incomplete_week(schedules):
+    async with aiohttp.ClientSession() as session:
+        client = PodPointClient(username="1233", password="1234", session=session)
+        data = client._schedule_data(enabled=True, pod=Pod(data={"charge_schedules": schedules}))
+
+    assert {(d["start_time"], d["end_time"]) for d in data["data"]} == {("01:00:00", "11:00:00")}
+    assert [d["end_day"] for d in data["data"]] == [1, 2, 3, 4, 5, 6, 7]

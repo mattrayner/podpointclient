@@ -1,8 +1,8 @@
 """A set of helper functions used internally"""
-from typing import Any, Dict, Optional, cast
+from typing import Any, Callable, Dict, Iterable, List, Optional, TypeVar, cast
 import asyncio
 import logging
-from datetime import datetime
+from datetime import datetime, timezone
 from json import loads
 import re
 from urllib.parse import quote
@@ -118,7 +118,9 @@ def is_api_key_error(status: int, body: Any) -> bool:
     return isinstance(message, str) and message.startswith(API_KEY_ERROR_MESSAGES)
 
 def lazy_convert_to_datetime(date_string: Optional[str]) -> Optional[datetime]:
-    """Convert a string datetime representation to a time-zoned datetime object."""
+    """Convert a string datetime representation to a time-zoned datetime object.
+
+    A string without an offset is taken to be UTC."""
     if date_string is None or not isinstance(date_string, str):
         return None
 
@@ -145,6 +147,9 @@ def lazy_convert_to_datetime(date_string: Optional[str]) -> Optional[datetime]:
             redact_text(error)
         )
 
+    if date_time is not None and date_time.tzinfo is None:
+        date_time = date_time.replace(tzinfo=timezone.utc)
+
     return date_time
 
 def lazy_iso_format_datetime(date_time: Optional[datetime]) -> Optional[str]:
@@ -153,3 +158,30 @@ def lazy_iso_format_datetime(date_time: Optional[datetime]) -> Optional[str]:
         return None
 
     return date_time.isoformat()
+
+_Built = TypeVar("_Built")
+
+def build_each(
+    build: Callable[[Any], _Built],
+    items: Iterable[Any],
+    item_type: str
+) -> List[_Built]:
+    """Build an object for each item which is not null, skipping any which cannot be read.
+
+    Raises an APIError if none of them can be, as that is not the same as having none."""
+    built: List[_Built] = []
+    skipped = False
+    for item in items:
+        if item is None:
+            continue
+        try:
+            built.append(build(item))
+        except (AttributeError, KeyError, TypeError, ValueError) as error:
+            skipped = True
+            # The item and the error message can both hold personal information
+            _LOGGER.warning(
+                "Skipping a %s which could not be read (%s)", item_type, type(error).__name__
+            )
+    if skipped and not built:
+        raise APIError(f"Unable to read any {item_type} from Pod Point")
+    return built

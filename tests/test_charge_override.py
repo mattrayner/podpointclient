@@ -4,6 +4,7 @@ from freezegun import freeze_time
 from podpointclient.charge_override import ChargeOverride
 from podpointclient.factories import ChargeOverrideFactory
 from datetime import datetime, timezone, timedelta
+from podpointclient.errors import APIError, ChargeOverrideValidationError
 
 @freeze_time("Jan 1st, 2022")
 def test_complete_charge_override():
@@ -73,3 +74,11 @@ def test_charge_override_factory():
 
     assert factory.build_charge_override(None) is None
     assert factory.build_charge_override({"ppid": "PSL-123456"}).ppid == "PSL-123456"
+
+
+def test_validation_error_is_an_api_error_and_a_value_error():
+    error = ChargeOverrideValidationError()
+
+    assert isinstance(error, APIError)
+    assert isinstance(error, ValueError)
+    assert error.status is None

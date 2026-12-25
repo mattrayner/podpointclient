@@ -312,3 +312,10 @@ def test_pod_ignores_null_list_entries(key):
 
 def test_pod_keeps_empty_list_entries():
     assert len(Pod(data={"statuses": [{}, None]}).statuses) == 1
+
+
+def test_last_charge_cost_defaults_to_none_and_is_not_serialised():
+    pod = Pod(data={"last_charge_cost": 5})
+
+    assert pod.last_charge_cost is None
+    assert "last_charge_cost" not in pod.dict
