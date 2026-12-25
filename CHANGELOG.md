@@ -7,7 +7,7 @@
 * `Charge.energy_cost` is `None`, rather than `0`, when Pod Point do not send a cost
 * Prefer an active timed boost over an open-ended override when Pod Point return both
 * Pods and charges whose `id` is not an integer cannot be read, instead of failing later
-* Raise an error, rather than returning only part of the results, when a whole page cannot be read and Pod Point do not say how many pages there are
+* Raise an error, rather than returning only part of the results, when nothing on a full page can be read and Pod Point do not say how many pages there are
 * When `async_set_smart_charging` gets a `400` and cannot then check the status, it raises that `400`, unless Pod Point rejected the sign in
 * Schedule days sent as text are understood when setting a schedule
 * Redact more from debug logs: unit IDs, encoded URLs, cookies, proxy credentials and non-JSON error bodies. Errors no longer include the content which could not be read
