@@ -1,0 +1,63 @@
+"""Tests for responses holding the wrong types"""
+import logging
+
+import pytest
+
+from podpointclient.errors import APIError
+from podpointclient.factories import (
+    ChargeFactory,
+    ChargeOverrideFactory,
+    ConnectivityStatusFactory,
+    FirmwareFactory,
+    PodFactory,
+    UserFactory,
+)
+
+SECRET = "PSL-266056"
+
+
+@pytest.mark.parametrize("build,key,bad", [
+    (PodFactory().build_pods, "pods", {"location": [SECRET]}),
+    (PodFactory().build_pods, "pods", {"statuses": 5}),
+    (PodFactory().build_pods, "pods", SECRET),
+    (ChargeFactory().build_charges, "charges", {"pod": 5}),
+    (ChargeFactory().build_charges, "charges", [SECRET]),
+    (FirmwareFactory().build_firmwares, "data", {"versionInfo": SECRET}),
+])
+def test_bad_items_are_skipped(caplog, build, key, bad):
+    with caplog.at_level(logging.WARNING):
+        items = build({key: [{}, bad, None, {}]})
+
+    assert len(items) == 2
+    assert len(caplog.records) == 1
+    assert "AttributeError" in caplog.text or "TypeError" in caplog.text
+    assert SECRET not in caplog.text
+
+
+def test_bad_evses_are_skipped(caplog):
+    status = ConnectivityStatusFactory().build_connectivity_status(
+        {"evses": [{"id": 1}, {"connectivityState": [SECRET]}, None]}
+    )
+
+    assert [evse.id for evse in status.evses] == [1]
+    assert "evse" in caplog.text
+    assert SECRET not in caplog.text
+
+
+@pytest.mark.parametrize("build,response", [
+    (PodFactory().build_pods, [SECRET]),
+    (PodFactory().build_pods, {"pods": {"id": SECRET}}),
+    (ChargeFactory().build_charges, {"charges": SECRET}),
+    (FirmwareFactory().build_firmwares, {"data": {"serialNumber": SECRET}}),
+    (UserFactory().build_user, [SECRET]),
+    (UserFactory().build_user, {"users": [SECRET]}),
+    (UserFactory().build_user, {"users": {"account": [SECRET]}}),
+    (ChargeOverrideFactory().build_charge_override, [SECRET]),
+    (ConnectivityStatusFactory().build_connectivity_status, [SECRET]),
+    (ConnectivityStatusFactory().build_connectivity_status, {"evses": {"id": SECRET}}),
+])
+def test_wrong_shape_raises_api_error(build, response):
+    with pytest.raises(APIError) as error:
+        build(response)
+
+    assert SECRET not in str(error.value)

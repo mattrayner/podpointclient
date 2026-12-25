@@ -1,5 +1,5 @@
 """A set of helper functions used internally"""
-from typing import Any, Dict, Optional, cast
+from typing import Any, Callable, Dict, Iterable, List, Optional, TypeVar, cast
 import asyncio
 import logging
 from datetime import datetime
@@ -137,3 +137,24 @@ def lazy_iso_format_datetime(date_time: Optional[datetime]) -> Optional[str]:
         return None
 
     return date_time.isoformat()
+
+_Built = TypeVar("_Built")
+
+def build_each(
+    build: Callable[[Any], _Built],
+    items: Iterable[Any],
+    item_type: str
+) -> List[_Built]:
+    """Build an object for each item which is not null, skipping any which cannot be read"""
+    built: List[_Built] = []
+    for item in items:
+        if item is None:
+            continue
+        try:
+            built.append(build(item))
+        except (AttributeError, KeyError, TypeError, ValueError) as error:
+            # The item and the error message can both hold personal information
+            _LOGGER.warning(
+                "Skipping a %s which could not be read (%s)", item_type, type(error).__name__
+            )
+    return built
