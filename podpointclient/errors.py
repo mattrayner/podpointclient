@@ -40,6 +40,13 @@ class SessionError(APIError):
         message = f'Session Error ({status}) - {response}'
         super().__init__(message)
 
+class SignInError(APIError):
+    """Pod Point gave an unexpected reply while signing in, such as a 404.
+
+    The credentials may be fine. The request being signed in for was not sent."""
+    def __init__(self, status: Optional[int]) -> None:
+        super().__init__(f'Unable to sign in (status {status})', status=status)
+
 class ApiConnectionError(APIError):
     """An error relating to connecting to pod point"""
     def __init__(self, message: object, status: Optional[int] = None) -> None:

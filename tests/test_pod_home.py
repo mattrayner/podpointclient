@@ -1,6 +1,7 @@
 """Tests for the Pod Home charger endpoints, and for how they fail"""
 from datetime import datetime, timedelta, timezone
 import logging
+import re
 from unittest.mock import AsyncMock, patch
 
 import aiohttp
@@ -378,3 +379,10 @@ async def test_set_smart_charging_reraises_auth_errors_from_followup_get(
         m.patch(CONTROLS, status=400, payload={"message": "Request failed with status code 400"})
         with pytest.raises(type(auth_error)):
             await client.async_set_smart_charging(pod_home, False)
+
+
+async def test_charge_mode_smart_without_an_override_to_delete(client):
+    legacy = Pod(data={"unit_id": 1, "ppid": "PSL-1"})
+    with aioresponses() as m:
+        m.delete(re.compile(f"^{re.escape(LEGACY)}"), status=404, payload={})
+        assert await client.async_set_charge_mode_smart(legacy) is True

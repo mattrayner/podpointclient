@@ -44,7 +44,8 @@ from .connectivity_status import ConnectivityStatus
 from .schedule import Schedule, ScheduleStatus
 from .user import User
 from .errors import (
-    APIError, ApiConnectionError, AuthError, ChargeOverrideValidationError, SessionError
+    APIError, ApiConnectionError, AuthError, ChargeOverrideValidationError, SessionError,
+    SignInError
 )
 
 TIMEOUT = 10
@@ -65,7 +66,7 @@ def _is_rejection(exception: APIError, *statuses: int) -> bool:
     says nothing about what the charger supports, so must not trigger a fallback."""
     # An AuthError or SessionError comes from signing in again, not from the request
     return exception.status in statuses and not isinstance(
-        exception, (ApiConnectionError, AuthError, SessionError)
+        exception, (ApiConnectionError, AuthError, SessionError, SignInError)
     )
 
 _Result = TypeVar("_Result")
@@ -149,7 +150,7 @@ class PodPointClient:
     async def async_sign_in(self) -> None:
         """Sign in, raising an error if that fails. The account may have no pods."""
         await self._async_ensure_session()
-        await self.auth.async_update_access_token()
+        await self._signing_in(self.auth.async_update_access_token())
 
     async def async_credentials_verified(self) -> bool:
         """Perform a minimum call to verify we have working credentials and can get one Pod.
@@ -157,7 +158,7 @@ class PodPointClient:
         False means that the credentials work, but the account has no pods. Rejected
         credentials raise an AuthError or SessionError."""
         await self._async_ensure_session()
-        await self.auth.async_update_access_token()
+        await self._signing_in(self.auth.async_update_access_token())
 
         pods = await self.async_get_pods(perpage=1, page=1, includes=[])
         return len(pods) > 0
@@ -190,7 +191,7 @@ class PodPointClient:
         includes: Union[List[str], None]
     ) -> "_Page[Pod]":
         """Get one page of pods, along with its pagination details"""
-        await self.auth.async_update_access_token()
+        await self._signing_in(self.auth.async_update_access_token())
 
         if includes is None:
             includes = DEFAULT_POD_INCLUDES
@@ -218,7 +219,7 @@ class PodPointClient:
 
     async def async_set_schedule(self, enabled: bool, pod: Pod) -> bool:
         """Send data from the API."""
-        await self.auth.async_update_access_token()
+        await self._signing_in(self.auth.async_update_access_token())
 
         unit_id = pod.unit_id
 
@@ -278,7 +279,7 @@ class PodPointClient:
         page: Union[str, int]
     ) -> "_Page[Charge]":
         """Get one page of charges, along with its pagination details"""
-        await self.auth.async_update_access_token()
+        await self._signing_in(self.auth.async_update_access_token())
 
         response = await self._request(
             "get",
@@ -298,7 +299,7 @@ class PodPointClient:
 
     async def async_get_firmware(self, pod: Pod) -> List[Firmware]:
         """Get firmware information for a given unit."""
-        await self.auth.async_update_access_token()
+        await self._signing_in(self.auth.async_update_access_token())
         
         response = await self._request(
             "get",
@@ -317,7 +318,7 @@ class PodPointClient:
 
     async def async_get_user(self, includes: Union[List[str], None] = None) -> Optional[User]:
         """Get user from the API"""
-        await self.auth.async_update_access_token()
+        await self._signing_in(self.auth.async_update_access_token())
 
         if includes is None:
             includes = DEFAULT_USER_INCLUDES
@@ -342,7 +343,7 @@ class PodPointClient:
         if pod.is_pod_home and pod.ppid:
             return await self.async_get_charger_charge_overrides(pod)
 
-        await self.auth.async_update_access_token()
+        await self._signing_in(self.auth.async_update_access_token())
         
         try:
             response = await self._request(
@@ -368,7 +369,7 @@ class PodPointClient:
         )
 
     async def async_delete_charge_override(self, pod:Pod) -> bool:
-        await self.auth.async_update_access_token()
+        await self._signing_in(self.auth.async_update_access_token())
 
         try:
             if pod.is_pod_home and pod.ppid:
@@ -397,7 +398,7 @@ class PodPointClient:
         if not pod.ppid:
             return None
 
-        await self.auth.async_update_access_token()
+        await self._signing_in(self.auth.async_update_access_token())
 
         response = await self._request(
             "get",
@@ -415,7 +416,7 @@ class PodPointClient:
         )
 
     async def async_set_charge_override(self, pod:Pod, hours:int=0, minutes:int=0, seconds:int=0) -> Optional[ChargeOverride]:
-        await self.auth.async_update_access_token()
+        await self._signing_in(self.auth.async_update_access_token())
 
         valid_hours = (hours is not None and type(hours) is int and hours >= 0)
         valid_minutes = (minutes is not None and type(minutes) is int  and minutes >= 0)
@@ -473,7 +474,7 @@ class PodPointClient:
 
     async def async_set_charge_mode_manual(self, pod: Pod) -> bool:
         """Set user's pod into 'manual' charge mode"""
-        await self.auth.async_update_access_token()
+        await self._signing_in(self.auth.async_update_access_token())
 
         if pod.smart_charging_status is not None and pod.ppid:
             return await self.async_set_smart_charging(pod, enabled=False)
@@ -510,7 +511,7 @@ class PodPointClient:
 
     async def async_set_charge_mode_smart(self, pod: Pod) -> bool:
         """Set the user's pod into 'smart' charge mode"""
-        await self.auth.async_update_access_token()
+        await self._signing_in(self.auth.async_update_access_token())
 
         if pod.smart_charging_status is not None and pod.ppid:
             return await self.async_set_smart_charging(pod, enabled=True)
@@ -526,6 +527,9 @@ class PodPointClient:
             response.release()
             return response.status == 204
         except APIError as exception:
+            # There was no override to delete, so it is in smart mode already
+            if _is_rejection(exception, 404):
+                return True
             if _is_rejection(exception, 403) and pod.ppid:
                 deleted = False
                 try:
@@ -595,7 +599,7 @@ class PodPointClient:
         if not pod.ppid:
             return None
 
-        await self.auth.async_update_access_token()
+        await self._signing_in(self.auth.async_update_access_token())
         try:
             response = await self._request(
                 "get",
@@ -620,7 +624,7 @@ class PodPointClient:
         if not pod.ppid:
             return []
 
-        await self.auth.async_update_access_token()
+        await self._signing_in(self.auth.async_update_access_token())
         try:
             response = await self._request(
                 "get",
@@ -666,7 +670,7 @@ class PodPointClient:
         if not pod.ppid:
             return False
 
-        await self.auth.async_update_access_token()
+        await self._signing_in(self.auth.async_update_access_token())
         override = await self._async_create_charger_charge_override(
             pod=pod,
             requested_at=datetime.now().astimezone(),
@@ -678,7 +682,7 @@ class PodPointClient:
         if not pod.ppid:
             return False
 
-        await self.auth.async_update_access_token()
+        await self._signing_in(self.auth.async_update_access_token())
         try:
             return await self._async_delete_charger_charge_overrides(pod)
         except APIError as exception:
@@ -735,7 +739,7 @@ class PodPointClient:
         if not pod.ppid:
             return None
 
-        await self.auth.async_update_access_token()
+        await self._signing_in(self.auth.async_update_access_token())
         try:
             response = await self._request(
                 "get",
@@ -775,7 +779,7 @@ class PodPointClient:
                 try:
                     if await self.async_get_smart_charging_status(pod) == desired:
                         return True
-                except (ApiConnectionError, AuthError, SessionError):
+                except (ApiConnectionError, AuthError, SessionError, SignInError):
                     raise
                 except APIError:
                     pass
@@ -886,7 +890,7 @@ class PodPointClient:
         partial list is never returned."""
         items: List[_Item] = []
         seen: Set[int] = set()
-        pages_seen: Set[FrozenSet[int]] = {frozenset()}
+        pages_seen: Set[FrozenSet[int]] = set()
         page = 1
         any_skipped = False
 
@@ -967,16 +971,13 @@ class PodPointClient:
     async def _signing_in(attempt: Awaitable[_Result]) -> _Result:
         """Await a sign in, so that its status is not taken for the endpoint's own.
 
-        A connection error is never a rejection, and nothing was sent to the endpoint"""
+        Nothing was sent to the endpoint, so this is never its rejection"""
         try:
             return await attempt
-        except (ApiConnectionError, AuthError, SessionError):
+        except (ApiConnectionError, AuthError, SessionError, SignInError):
             raise
         except APIError as exception:
-            raise ApiConnectionError(
-                f"Unable to sign in ({type(exception).__name__}, status {exception.status})",
-                status=exception.status
-            ) from None
+            raise SignInError(exception.status) from None
 
     def _url_from_path(self, path: str, base: str = API_BASE_URL) -> str:
         """Given a path, return a complete API URL"""

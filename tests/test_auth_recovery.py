@@ -15,7 +15,7 @@ from podpointclient.endpoints import (
     SESSIONS, TOKEN,
 )
 from podpointclient.errors import (
-    APIError, ApiConnectionError, ApiServerError, ApiTimeoutError, AuthError, SessionError
+    APIError, ApiConnectionError, ApiServerError, ApiTimeoutError, AuthError, SessionError, SignInError
 )
 from podpointclient.helpers.api_wrapper import APIWrapper
 from podpointclient.helpers.auth import Auth
@@ -179,7 +179,7 @@ async def test_a_failed_sign_in_is_not_the_endpoints_rejection(method, http_meth
 
         async with aiohttp.ClientSession() as session:
             client = PodPointClient(EMAIL, PASSWORD, session=session)
-            with pytest.raises(ApiConnectionError, match=r"Unable to sign in \(.*, status 404\)") as exc_info:
+            with pytest.raises(SignInError, match=r"Unable to sign in \(status 404\)") as exc_info:
                 await getattr(client, method)(pod())
 
     assert exc_info.value.status == 404
