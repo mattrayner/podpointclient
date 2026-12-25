@@ -7,7 +7,7 @@ from .functions import async_read_json, auth_headers
 
 from ..errors import APIError, SessionError
 from ..endpoints import API_BASE_URL, SESSIONS
-from .api_wrapper import APIWrapper
+from .api_wrapper import APIWrapper, TIMEOUT
 from .redact import redact
 
 _LOGGER: logging.Logger = logging.getLogger(__package__)
@@ -20,7 +20,8 @@ class Session:
         password: str,
         access_token: Optional[str],
         session: aiohttp.ClientSession,
-        http_debug: Optional[bool] = None
+        http_debug: Optional[bool] = None,
+        timeout: Optional[float] = TIMEOUT
     ) -> None:
         self.email: str = email
         self.password: str = password
@@ -31,13 +32,16 @@ class Session:
         self.response_status: Optional[int] = None
         self._session: aiohttp.ClientSession = session
         self._http_debug: bool = http_debug if http_debug is not None else False
+        self._timeout: Optional[float] = timeout
 
     async def create(self) -> bool:
         """Create a session using credentials passed in initialisation"""
         return_value = False
 
         try:
-            wrapper = APIWrapper(session=self._session, http_debug=self._http_debug)
+            wrapper = APIWrapper(
+                session=self._session, timeout=self._timeout, http_debug=self._http_debug
+            )
             response = await wrapper.post(
                 url=f"{API_BASE_URL}{SESSIONS}",
                 body={"email": self.email, "password": self.password},

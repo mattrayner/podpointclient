@@ -104,7 +104,7 @@ async def test_schedule_warning_is_redacted(caplog):
     class Response:
         status = 200
 
-        async def text(self):
+        async def text(self, errors="strict"):
             return json.dumps({"ppid": SECRET})
 
     async def done(*args, **kwargs):

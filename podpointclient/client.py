@@ -1,7 +1,7 @@
 """PodPoint Basic API Client."""
 import asyncio
 import logging
-from typing import Callable, Dict, Any, List, Optional, Union
+from typing import Awaitable, Callable, Dict, Any, List, Optional, Set, Tuple, TypeVar, Union
 from datetime import datetime, timedelta, timezone
 
 import aiohttp
@@ -41,9 +41,13 @@ from .charge_override import ChargeOverride
 from .connectivity_status import ConnectivityStatus
 from .schedule import Schedule, ScheduleStatus
 from .user import User
-from .errors import APIError, ApiConnectionError, ChargeOverrideValidationError
+from .errors import (
+    APIError, ApiConnectionError, AuthError, ChargeOverrideValidationError, SessionError
+)
 
 TIMEOUT = 10
+# Far more pages than an account has, so a wrong page_count cannot loop for ever
+MAX_PAGES = 1000
 
 _LOGGER: logging.Logger = logging.getLogger(__package__)
 
@@ -57,7 +61,31 @@ def _is_rejection(exception: APIError, *statuses: int) -> bool:
 
     A temporary block can also have a status of 403, but raises ApiServerError. It
     says nothing about what the charger supports, so must not trigger a fallback."""
-    return exception.status in statuses and not isinstance(exception, ApiConnectionError)
+    # An AuthError or SessionError comes from signing in again, not from the request
+    return exception.status in statuses and not isinstance(
+        exception, (ApiConnectionError, AuthError, SessionError)
+    )
+
+_Result = TypeVar("_Result")
+_Item = TypeVar("_Item", Pod, Charge)
+# The objects on a page, how many entries it held (None if it had no list), the
+# total number of pages if the response said, and whether any entry was skipped
+_Page = Tuple[List[_Item], Optional[int], Optional[int], bool]
+
+def _page(items: List[_Item], response: Optional[Dict[str, Any]], key: str) -> "_Page[_Item]":
+    """Describe a page of results, for reading every page"""
+    response = response or {}
+    raw_items = response.get(key)
+    meta = response.get("meta")
+    pagination = meta.get("pagination") if isinstance(meta, dict) else None
+    page_count = pagination.get("page_count") if isinstance(pagination, dict) else None
+
+    return (
+        items,
+        len(raw_items) if isinstance(raw_items, list) else None,
+        page_count if type(page_count) is int else None,  # pylint: disable=unidiomatic-typecheck
+        isinstance(raw_items, list) and sum(item is not None for item in raw_items) > len(items),
+    )
 
 class PodPointClient:
     """API Client for communicating with Pod Point."""
@@ -71,6 +99,7 @@ class PodPointClient:
         http_debug: Optional[bool] = None,
         refresh_token: Optional[str] = None,
         on_refresh_token: Optional[Callable[[str], None]] = None,
+        timeout: Optional[float] = TIMEOUT,
     ) -> None:
         """Pod Point API Client."""
         self.email = username
@@ -86,8 +115,11 @@ class PodPointClient:
             http_debug=self._http_debug,
             refresh_token=refresh_token,
             on_refresh_token=on_refresh_token,
+            timeout=timeout,
         )
-        self.api_wrapper = APIWrapper(session=self._session, http_debug=self._http_debug)
+        self.api_wrapper = APIWrapper(
+            session=self._session, timeout=timeout, http_debug=self._http_debug
+        )
         self.include_timestamp = include_timestamp
 
     async def async_close(self) -> None:
@@ -101,8 +133,15 @@ class PodPointClient:
     async def __aexit__(self, *args: object) -> None:
         await self.async_close()
 
+    async def async_sign_in(self) -> None:
+        """Sign in, raising an error if that fails. The account may have no pods."""
+        await self.auth.async_update_access_token()
+
     async def async_credentials_verified(self) -> bool:
-        """Perform a minimum call to verify we have working credentials and can get one Pod"""
+        """Perform a minimum call to verify we have working credentials and can get one Pod.
+
+        False means that the credentials work, but the account has no pods. Rejected
+        credentials raise an AuthError or SessionError."""
         await self.auth.async_update_access_token()
 
         pods = await self.async_get_pods(perpage=1, page=1, includes=[])
@@ -114,26 +153,10 @@ class PodPointClient:
         includes: Union[List[str], None] = None
     ) -> List[Pod]:
         """Get all pods from the API"""
-        page = 1
-        pods: List[Pod] = []
-        page_size = self._page_size(perpage)
-
-        more_pods = True
-        while more_pods:
-            new_pods: List[Pod] = await self.async_get_pods(
-                perpage=perpage,
-                page=page,
-                includes=includes
-            )
-            # Should be replaced by reading "meta > pagination > page_count" but
-            # would require a larger refactor
-            if page_size is None or len(new_pods) < page_size:
-                more_pods = False
-
-            pods.extend(new_pods)
-            page += 1
-
-        return pods
+        return await self._async_get_all(
+            lambda page: self._async_get_pods_page(perpage=perpage, page=page, includes=includes),
+            self._page_size(perpage)
+        )
 
     async def async_get_pods(
         self,
@@ -142,6 +165,16 @@ class PodPointClient:
         includes: Union[List[str], None] = None
     ) -> List[Pod]:
         """Get pods from the API"""
+        pods, _, _, _ = await self._async_get_pods_page(perpage=perpage, page=page, includes=includes)
+        return pods
+
+    async def _async_get_pods_page(
+        self,
+        perpage: Union[str, int],
+        page: Union[str, int],
+        includes: Union[List[str], None]
+    ) -> "_Page[Pod]":
+        """Get one page of pods, along with its pagination details"""
         await self.auth.async_update_access_token()
 
         if includes is None:
@@ -151,17 +184,17 @@ class PodPointClient:
         if len(includes) > 0:
             params["include"] = ",".join(includes)
 
-        response = await self.api_wrapper.get(
+        response = await self._request(
+            "get",
             url=self._url_from_path(path=f"{USERS}/{path_segment(self.auth.user_id)}{PODS}"),
-            params=self._generate_complete_params(params=params),
-            headers=auth_headers(access_token=self.auth.access_token)
+            params=self._generate_complete_params(params=params)
         )
 
         json = await self._handle_json_response(response=response)
 
         pods = PodFactory().build_pods(pods_response=json)
 
-        return pods
+        return _page(pods, json, "pods")
 
     async def async_get_pod(self, pod_id: int) -> Optional[Pod]:
         """Get specific pod from the API"""
@@ -180,11 +213,11 @@ class PodPointClient:
             enabled
         )
 
-        response = await self.api_wrapper.put(
+        response = await self._request(
+            "put",
             url=self._url_from_path(
                 path=f"{UNITS}/{path_segment(unit_id)}{CHARGE_SCHEDULES}"),
             params=self._generate_complete_params(params=None),
-            headers=auth_headers(access_token=self.auth.access_token),
             body=self._schedule_data(enabled=enabled, pod=pod)
         )
 
@@ -193,7 +226,7 @@ class PodPointClient:
             return True
 
         try:
-            text = redact_body(await response.text())
+            text = redact_body(await response.text(errors="replace"))
         except (aiohttp.ClientError, asyncio.TimeoutError) as exception:
             text = f"(unreadable body: {redact_text(repr(exception))})"
         _LOGGER.warning(
@@ -208,22 +241,10 @@ class PodPointClient:
         perpage: Union[str, int] = 50
     ) -> List[Charge]:
         """Get all charges from the API"""
-        page = 1
-        charges: List[Charge] = []
-        page_size = self._page_size(perpage)
-
-        more_charges = True
-        while more_charges:
-            new_charges: List[Charge] = await self.async_get_charges(perpage=perpage, page=page)
-            # Should be replaced by reading "meta > pagination > page_count" but
-            # would require a larger refactor
-            if page_size is None or len(new_charges) < page_size:
-                more_charges = False
-
-            charges.extend(new_charges)
-            page += 1
-
-        return charges
+        return await self._async_get_all(
+            lambda page: self._async_get_charges_page(perpage=perpage, page=page),
+            self._page_size(perpage)
+        )
 
     async def async_get_charges(
         self,
@@ -231,31 +252,42 @@ class PodPointClient:
         page: Union[str, int] = 1
     ) -> List[Charge]:
         """Get charges from the API."""
+        charges, _, _, skipped = await self._async_get_charges_page(perpage=perpage, page=page)
+        if skipped and not charges:
+            raise APIError("Unable to read any charge from Pod Point")
+        return charges
+
+    async def _async_get_charges_page(
+        self,
+        perpage: Union[str, int],
+        page: Union[str, int]
+    ) -> "_Page[Charge]":
+        """Get one page of charges, along with its pagination details"""
         await self.auth.async_update_access_token()
 
-        response = await self.api_wrapper.get(
+        response = await self._request(
+            "get",
             url=self._url_from_path(
                 path=f"{USERS}/{path_segment(self.auth.user_id)}{CHARGES}"),
             params=self._generate_complete_params(
-                params={"perpage": perpage, "page": page}),
-            headers=auth_headers(access_token=self.auth.access_token)
+                params={"perpage": perpage, "page": page})
         )
 
         json = await self._handle_json_response(response=response)
 
-        charges = ChargeFactory().build_charges(charge_response=json)
+        charges = ChargeFactory().build_charges(charge_response=json, require_one=False)
 
-        return charges
+        return _page(charges, json, "charges")
 
     async def async_get_firmware(self, pod: Pod) -> List[Firmware]:
         """Get firmware information for a given unit."""
         await self.auth.async_update_access_token()
         
-        response = await self.api_wrapper.get(
+        response = await self._request(
+            "get",
             url=self._url_from_path(
                 path=f"{UNITS}/{path_segment(pod.unit_id)}{FIRMWARE}"),
-            params=self._generate_complete_params(params=None),
-            headers=auth_headers(access_token=self.auth.access_token)
+            params=self._generate_complete_params(params=None)
         )
 
         json = await self._handle_json_response(response=response)
@@ -275,10 +307,10 @@ class PodPointClient:
         if len(includes) > 0:
             params["include"] = ",".join(includes)
 
-        response = await self.api_wrapper.get(
+        response = await self._request(
+            "get",
             url=self._url_from_path(path=f"{AUTH}"),
-            params=self._generate_complete_params(params=params),
-            headers=auth_headers(access_token=self.auth.access_token)
+            params=self._generate_complete_params(params=params)
         )
 
         json = await self._handle_json_response(response=response)
@@ -288,13 +320,16 @@ class PodPointClient:
         return user
 
     async def async_get_charge_override(self, pod: Pod) -> Union[None, ChargeOverride]:
+        if pod.is_pod_home and pod.ppid:
+            return await self.async_get_charger_charge_overrides(pod)
+
         await self.auth.async_update_access_token()
         
-        response = await self.api_wrapper.get(
+        response = await self._request(
+            "get",
             url=self._url_from_path(
                 path=f"{UNITS}/{path_segment(pod.unit_id)}{CHARGE_OVERRIDE}"),
-            params=self._generate_complete_params(params=None),
-            headers=auth_headers(access_token=self.auth.access_token)
+            params=self._generate_complete_params(params=None)
         )
 
         # If there is no charge mode (smart mode), return None
@@ -309,16 +344,25 @@ class PodPointClient:
         await self.auth.async_update_access_token()
 
         try:
-            response = await self.api_wrapper.delete(
-                url=self._url_from_path(
-                    path=f"{UNITS}/{path_segment(pod.unit_id)}{CHARGE_OVERRIDE}"),
-                params=self._generate_complete_params(params=None),
-                headers=auth_headers(access_token=self.auth.access_token)
-            )
-            return response.status == 204
-        except APIError as exception:
-            if _is_rejection(exception, 403) and pod.ppid:
+            if pod.is_pod_home and pod.ppid:
                 return await self._async_delete_charger_charge_overrides(pod)
+
+            try:
+                response = await self._request(
+                    "delete",
+                    url=self._url_from_path(
+                        path=f"{UNITS}/{path_segment(pod.unit_id)}{CHARGE_OVERRIDE}"),
+                    params=self._generate_complete_params(params=None)
+                )
+                return response.status == 204
+            except APIError as exception:
+                if _is_rejection(exception, 403) and pod.ppid:
+                    return await self._async_delete_charger_charge_overrides(pod)
+                raise
+        except APIError as exception:
+            # Nothing is active, so there is nothing to delete
+            if _is_rejection(exception, 404):
+                return True
             raise
 
     async def async_get_connectivity_status(self, pod:Pod) -> Optional[ConnectivityStatus]:
@@ -327,13 +371,13 @@ class PodPointClient:
 
         await self.auth.async_update_access_token()
 
-        response = await self.api_wrapper.get(
+        response = await self._request(
+            "get",
             url=self._url_from_path(
                 path=f"{CHARGERS}/{path_segment(pod.ppid)}{CONNECTIVITY_STATUS}",
                 base=MOBILE_API_BASE_URL
             ),
-            params=self._generate_complete_params(params=None),
-            headers=auth_headers(access_token=self.auth.access_token)
+            params=self._generate_complete_params(params=None)
         )
 
         json = await self._handle_json_response(response=response)
@@ -369,13 +413,20 @@ class PodPointClient:
             "ends_at": ends_at.strftime(datetime_format_string)
         }
 
+        if pod.is_pod_home and pod.ppid:
+            return await self._async_create_charger_charge_override(
+                pod=pod,
+                requested_at=now,
+                end_at=ends_at,
+            )
+
         try:
-            response = await self.api_wrapper.put(
+            response = await self._request(
+                "put",
                 url=self._url_from_path(
                     path=f"{UNITS}/{path_segment(pod.unit_id)}{CHARGE_OVERRIDE}"),
                 params=self._generate_complete_params(params=None),
-                body=body,
-                headers=auth_headers(access_token=self.auth.access_token)
+                body=body
             )
             json = await self._handle_json_response(response=response)
             return ChargeOverrideFactory().build_charge_override(charge_override_response=json)
@@ -433,12 +484,12 @@ class PodPointClient:
             return await self.async_set_smart_charging(pod, enabled=True)
 
         try:
-            response = await self.api_wrapper.delete(
+            response = await self._request(
+                "delete",
                 url=self._url_from_path(
                     path=f"{UNITS}/{path_segment(pod.unit_id)}{CHARGE_OVERRIDE}"
                 ),
-                params=self._generate_complete_params(params=None),
-                headers=auth_headers(access_token=self.auth.access_token)
+                params=self._generate_complete_params(params=None)
             )
             return response.status == 204
         except APIError as exception:
@@ -512,12 +563,12 @@ class PodPointClient:
 
         await self.auth.async_update_access_token()
         try:
-            response = await self.api_wrapper.get(
+            response = await self._request(
+                "get",
                 url=self._url_from_path(
                     path=f"{CHARGERS}/{path_segment(pod.ppid)}{CHARGE_OVERRIDES}",
                     base=MOBILE_API_BASE_URL,
                 ),
-                headers=auth_headers(access_token=self.auth.access_token),
             )
         except APIError as exception:
             if _is_rejection(exception, 403, 404):
@@ -537,12 +588,12 @@ class PodPointClient:
 
         await self.auth.async_update_access_token()
         try:
-            response = await self.api_wrapper.get(
+            response = await self._request(
+                "get",
                 url=self._url_from_path(
                     path=f"{CHARGERS}/{path_segment(pod.ppid)}{MANUAL_SCHEDULES}",
                     base=MOBILE_API_BASE_URL,
                 ),
-                headers=auth_headers(access_token=self.auth.access_token),
             )
         except APIError as exception:
             if _is_rejection(exception, 403, 404):
@@ -612,13 +663,13 @@ class PodPointClient:
         if end_at is not None:
             body["endAt"] = self._utc_iso(end_at)
 
-        response = await self.api_wrapper.post(
+        response = await self._request(
+            "post",
             url=self._url_from_path(
                 path=f"{CHARGERS}/{path_segment(pod.ppid)}{CHARGE_OVERRIDES}",
                 base=MOBILE_API_BASE_URL,
             ),
             body=body,
-            headers=auth_headers(access_token=self.auth.access_token),
         )
         if response.status == 204:
             # Accepted without a body, so describe what was asked for
@@ -633,12 +684,12 @@ class PodPointClient:
 
     async def _async_delete_charger_charge_overrides(self, pod: Pod) -> bool:
         """Delete active overrides via the Pod Home charger API."""
-        response = await self.api_wrapper.delete(
+        response = await self._request(
+            "delete",
             url=self._url_from_path(
                 path=f"{CHARGERS}/{path_segment(pod.ppid)}{CHARGE_OVERRIDES}",
                 base=MOBILE_API_BASE_URL,
             ),
-            headers=auth_headers(access_token=self.auth.access_token),
         )
         # The body is not needed, so give the connection back
         response.release()
@@ -651,12 +702,12 @@ class PodPointClient:
 
         await self.auth.async_update_access_token()
         try:
-            response = await self.api_wrapper.get(
+            response = await self._request(
+                "get",
                 url=self._url_from_path(
                     path=f"{DELEGATED_CONTROLS}/{path_segment(pod.ppid)}",
                     base=MOBILE_API_BASE_URL,
                 ),
-                headers=auth_headers(access_token=self.auth.access_token),
             )
         except APIError as exception:
             if _is_rejection(exception, 403, 404):
@@ -672,14 +723,14 @@ class PodPointClient:
         if not pod.ppid:
             return False
 
-        await self.auth.async_update_access_token()
-        response = await self.api_wrapper.patch(
+        await self._signing_in(self.auth.async_update_access_token())
+        response = await self._request(
+            "patch",
             url=self._url_from_path(
                 path=f"{DELEGATED_CONTROLS}/{path_segment(pod.ppid)}",
                 base=MOBILE_API_BASE_URL,
             ),
             body={"status": "ACTIVE" if enabled else "INACTIVE"},
-            headers=auth_headers(access_token=self.auth.access_token),
         )
         # The body is not needed, so give the connection back
         response.release()
@@ -692,12 +743,12 @@ class PodPointClient:
         body: Dict[str, Any]
     ) -> Optional[ChargeOverride]:
         """Given a body object, set the charge mode for a user's pod"""
-        response = await self.api_wrapper.put(
+        response = await self._request(
+            "put",
             url=self._url_from_path(
                 path=f"{UNITS}/{path_segment(pod.unit_id)}{CHARGE_OVERRIDE}"),
             params=self._generate_complete_params(params=None),
-            body=body,
-            headers=auth_headers(access_token=self.auth.access_token)
+            body=body
         )
 
         json = await self._handle_json_response(response=response)
@@ -707,24 +758,103 @@ class PodPointClient:
 
     def _schedule_data(self, enabled: bool, pod: Optional[Pod] = None) -> Dict[str, Any]:
         """Generate a new schedule body with all the enable attributes set to the `enabled` value"""
-        times: Dict[str, str] = {}
-        day_offset = 0
-        if pod and pod.charge_schedules:
-            current = pod.charge_schedules[0]
-            if current.start_time and current.end_time:
-                times = {"start_time": current.start_time, "end_time": current.end_time}
-                if current.start_day and current.end_day:
-                    # Keep overnight windows ending on the following day
-                    day_offset = (current.end_day - current.start_day) % 7
-        schedules: List[Schedule] = ScheduleFactory(
-        ).build_schedules(enabled=enabled, **times)
-        for day, schedule in enumerate(schedules, start=1):
-            # The factory numbers the schedules from 1, as start_day
-            schedule.end_day = (day - 1 + day_offset) % 7 + 1
+        schedules: List[Schedule]
+        current_week = self._weekly_schedules(pod)
+        if current_week:
+            schedules = [
+                Schedule(
+                    start_day=current.start_day,
+                    start_time=current.start_time,
+                    end_day=current.end_day or current.start_day,
+                    end_time=current.end_time,
+                    status=ScheduleStatus(is_active=enabled)
+                )
+                for current in current_week
+            ]
+        else:
+            times: Dict[str, str] = {}
+            day_offset = 0
+            if pod and pod.charge_schedules:
+                current = pod.charge_schedules[0]
+                if current.start_time and current.end_time:
+                    times = {"start_time": current.start_time, "end_time": current.end_time}
+                    if current.start_day and current.end_day:
+                        # Keep overnight windows ending on the following day
+                        day_offset = (current.end_day - current.start_day) % 7
+            schedules = ScheduleFactory(
+            ).build_schedules(enabled=enabled, **times)
+            for day, schedule in enumerate(schedules, start=1):
+                # The factory numbers the schedules from 1, as start_day
+                schedule.end_day = (day - 1 + day_offset) % 7 + 1
 
         d_list = list(map(lambda schedule: schedule.dict, schedules))
 
         return {"data": d_list}
+
+    @staticmethod
+    def _weekly_schedules(pod: Optional[Pod]) -> List[Schedule]:
+        """The pod's schedules in day order, if there is a complete one for each day"""
+        schedules = pod.charge_schedules if pod else []
+        by_day = {
+            schedule.start_day: schedule
+            for schedule in schedules
+            if schedule.start_time and schedule.end_time
+        }
+        if len(schedules) != 7 or set(by_day) != set(range(1, 8)):
+            return []
+
+        return [by_day[day] for day in range(1, 8)]
+
+    async def _async_get_all(
+        self,
+        fetch: Callable[[int], Awaitable["_Page[_Item]"]],
+        page_size: Optional[int]
+    ) -> List[_Item]:
+        """Read every page, dropping repeated ids. Any error is raised, so that a
+        partial list is never returned."""
+        items: List[_Item] = []
+        seen: Set[int] = set()
+        page = 1
+        any_skipped = False
+
+        while True:
+            new_items, raw_count, page_count, skipped = await fetch(page)
+            any_skipped = any_skipped or skipped
+            if raw_count is None:
+                if page > 1:
+                    raise APIError("Pod Point returned a page of results without a list")
+                break
+
+            ids = {item.id for item in new_items if item.id is not None}
+            adds_ids = not ids <= seen
+            # Without page_count, the same results again means that `page` was ignored.
+            # With it, results can repeat as new ones are added while reading
+            if page_count is None and page > 1 and ids and not adds_ids:
+                break
+
+            for item in new_items:
+                if item.id is not None:
+                    if item.id in seen:
+                        continue
+                    seen.add(item.id)
+                items.append(item)
+
+            if raw_count == 0:
+                break
+            if page_count is not None:
+                if page >= page_count:
+                    break
+            # A page with nothing readable says nothing about whether `page` was ignored
+            elif (new_items and not adds_ids) or page_size is None or raw_count < page_size:
+                break
+            if page >= MAX_PAGES:
+                raise APIError("Pod Point returned too many pages of results")
+            page += 1
+
+        if any_skipped and not items:
+            raise APIError("Unable to read any result from Pod Point")
+
+        return items
 
     def _page_size(self, perpage: Union[str, int]) -> Union[int, None]:
         """The number of results a full page holds, None if there is only one page"""
@@ -732,6 +862,35 @@ class PodPointClient:
             return None
 
         return int(perpage)
+
+    async def _request(self, method: str, **kwargs: Any) -> aiohttp.ClientResponse:
+        """Make an authenticated request, replacing a rejected access token once"""
+        await self._signing_in(self.auth.async_update_access_token())
+        token = self.auth.access_token
+        send: Callable[..., Awaitable[aiohttp.ClientResponse]] = getattr(self.api_wrapper, method)
+
+        try:
+            return await send(headers=auth_headers(access_token=token), **kwargs)
+        except APIError as exception:
+            # Writes are safe to repeat, as a 401 was not acted on
+            if exception.status != 401 or isinstance(exception, ApiConnectionError):
+                raise
+            if not await self._signing_in(self.auth.async_replace_rejected_token(token)):
+                raise
+
+        return await send(
+            headers=auth_headers(access_token=self.auth.access_token), **kwargs
+        )
+
+    @staticmethod
+    async def _signing_in(attempt: Awaitable[_Result]) -> _Result:
+        """Await a sign in, so that its status is not taken for the endpoint's own"""
+        try:
+            return await attempt
+        except (ApiConnectionError, AuthError, SessionError):
+            raise
+        except APIError as exception:
+            raise APIError(f"Unable to sign in - {exception}") from exception
 
     def _url_from_path(self, path: str, base: str = API_BASE_URL) -> str:
         """Given a path, return a complete API URL"""

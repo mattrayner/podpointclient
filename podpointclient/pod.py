@@ -33,6 +33,9 @@ class StatusKeyName(StringEnum):
     CHARGING       = "charging"
     OUT_OF_SERVICE = "out-of-service"
     SUSPENDED_EV   = "suspended-ev"
+    IDLE           = "idle"
+    PENDING        = "pending"
+    SUSPENDED_EVSE = "suspended-evse"
 
 
 @dataclass
@@ -171,6 +174,8 @@ class Pod:
         self.total_charge_seconds: int = 0
         self.current_kwh: float        = 0.0
         self.total_cost: int           = 0
+        # Not from the pod's own data: for callers to fill in from its charges
+        self.last_charge_cost: Optional[int]     = None
         self.offering_energy: Optional[bool]     = False
         self.last_message_at: Optional[datetime] = None
         self.charging_state: Optional[str]       = None

@@ -2,14 +2,16 @@
 
 import asyncio
 import logging
-from datetime import datetime, timedelta
-from typing import Any, Callable, Dict, NoReturn, Optional, Type, Union
+import time
+from datetime import datetime, timedelta, timezone
+from typing import Any, Callable, Dict, NoReturn, Optional, Tuple, Union
 from urllib.parse import urlencode
 
 import aiohttp
 
 from ..errors import (
-    APIError, ApiServerError, AuthError, MfaError, MfaInvalidCode, MfaRequired, SessionError
+    APIError, ApiConnectionError, ApiServerError, AuthError, MfaError, MfaInvalidCode,
+    MfaRequired, SessionError
 )
 from .session import Session
 from ..endpoints import (
@@ -17,10 +19,15 @@ from ..endpoints import (
     MFA_START, MFA_FINALIZE,
 )
 from .functions import HEADERS, async_read_json, is_temporary_error
-from .api_wrapper import APIWrapper
+from .api_wrapper import APIWrapper, TIMEOUT
 from .redact import debug_error_body, redact_body
 
 _LOGGER: logging.Logger = logging.getLogger(__package__)
+
+# Seconds before the real expiry at which an access token is replaced
+EXPIRY_MARGIN = 60
+# Seconds within which a rejected replacement token is not itself replaced
+REPLACEMENT_INTERVAL = 300
 
 class Auth():
     """Manages authentication lifecycle for a user"""
@@ -32,6 +39,7 @@ class Auth():
         http_debug: Optional[bool] = None,
         refresh_token: Optional[str] = None,
         on_refresh_token: Optional[Callable[[str], None]] = None,
+        timeout: Optional[float] = TIMEOUT,
     ) -> None:
         self.email: str = email
         self.password: str = password
@@ -40,13 +48,18 @@ class Auth():
         self._on_refresh_token: Optional[Callable[[str], None]] = on_refresh_token
         self._reported_refresh_token: Optional[str] = refresh_token
         self._token_lock = asyncio.Lock()
+        # The last token which replaced a rejected one, and when
+        self._replacement: Optional[Tuple[Optional[str], float]] = None
         self._mfa_pending_credential: Optional[str] = None
         self._mfa_enrollment_id: Optional[str] = None
         self._mfa_session_info: Optional[str] = None
         self.access_token_expiry: Optional[datetime] = None
         self.session: Optional[Session] = None
+        # A token still waiting for its first session, with what it was made from
+        self._awaiting_session: Optional[Tuple[datetime, Tuple[Optional[str], ...]]] = None
         self._session: aiohttp.ClientSession = session
-        self._api_wrapper: APIWrapper = APIWrapper(session=self._session)
+        self._timeout: Optional[float] = timeout
+        self._api_wrapper: APIWrapper = APIWrapper(session=self._session, timeout=timeout)
         self._http_debug: bool = http_debug if http_debug is not None else False
 
     @property
@@ -72,7 +85,8 @@ class Auth():
         return (
             self.access_token_set()
             and self.access_token_expiry is not None
-            and datetime.now() > self.access_token_expiry
+            # astimezone() treats a naive value, set by a caller, as local time
+            and datetime.now(timezone.utc) > self.access_token_expiry.astimezone(timezone.utc)
         )
 
     async def async_update_access_token(self) -> bool:
@@ -82,36 +96,67 @@ class Auth():
                 return True
             return await self._async_update_session()
 
+    async def async_replace_rejected_token(self, rejected_token: Optional[str]) -> bool:
+        """Get a new access token, after Pod Point rejected the one that was sent.
+
+        False if that token was itself a recent replacement, as an endpoint which
+        rejects every token would otherwise mean signing in on every call."""
+        async with self._token_lock:
+            # A different token means that another request has already replaced it
+            if self.access_token == rejected_token:
+                if self._replacement is not None:
+                    token, replaced_at = self._replacement
+                    if token == rejected_token and time.monotonic() - replaced_at < REPLACEMENT_INTERVAL:
+                        return False
+                self.access_token_expiry = None
+            if not self.check_access_token():
+                await self._async_update_session()
+                self._replacement = (self.access_token, time.monotonic())
+            return True
+
     async def _async_update_session(self) -> bool:
         try:
-            _LOGGER.debug('Updating access token')
-            refresh = bool(self.refresh_token)
-            try:
-                access_token_updated: bool = await self.__update_access_token(refresh=refresh)
-            except AuthError as exception:
-                # A rejected refresh token (revoked or expired) will never work
-                # again, so sign in with the password instead.
-                if not (refresh and self.password and getattr(exception, "status", None) == 400):
-                    raise
-                _LOGGER.debug("Refresh token rejected, signing in with password")
-                self.refresh_token = None
-                access_token_updated = await self.__update_access_token(refresh=False)
+            access_token_updated: bool = True
+            if not self._resume_awaiting_session():
+                _LOGGER.debug('Updating access token')
+                refresh = bool(self.refresh_token)
+                try:
+                    access_token_updated = await self.__update_access_token(refresh=refresh)
+                except AuthError as exception:
+                    # A rejected refresh token (revoked or expired) will never work
+                    # again, so sign in with the password instead.
+                    if not (refresh and self.password and getattr(exception, "status", None) == 400):
+                        raise
+                    _LOGGER.debug("Refresh token rejected, signing in with password")
+                    self.refresh_token = None
+                    access_token_updated = await self.__update_access_token(refresh=False)
 
-            _LOGGER.debug(
-                "Updated access token. New expiration: %s",
-                self.access_token_expiry
-            )
+                _LOGGER.debug(
+                    "Updated access token. New expiration: %s",
+                    self.access_token_expiry
+                )
 
-            self._report_refresh_token()
+                self._report_refresh_token()
             session = Session(
                 email=self.email,
                 password=self.password,
                 access_token=self.access_token,
                 session=self._session,
-                http_debug=self._http_debug
+                http_debug=self._http_debug,
+                timeout=self._timeout
             )
             try:
                 session_created = await session.create()
+            except ApiConnectionError as exception:
+                # Discarding the token would mean signing in again on every call
+                # for as long as Pod Point is unavailable
+                if self._has_session():
+                    _LOGGER.debug("Keeping the existing session. %s", exception)
+                    return access_token_updated
+                if self.access_token_expiry is not None:
+                    self._awaiting_session = (self.access_token_expiry, self._token_source())
+                self.access_token_expiry = None
+                raise
             except BaseException:  # includes cancellation
                 # Without a session there is no user_id, so don't treat the
                 # access token as usable on the next call.
@@ -138,6 +183,29 @@ class Auth():
             _LOGGER.error("Error creating session. %s", exception)
             raise exception
 
+    def _has_session(self) -> bool:
+        """Is there a session from an earlier success with these credentials?"""
+        return bool(
+            self.session
+            and self.session.user_id
+            and self.session.email == self.email
+            and self.session.password == self.password
+        )
+
+    def _token_source(self) -> Tuple[Optional[str], ...]:
+        return (self.email, self.password, self.access_token, self.refresh_token)
+
+    def _resume_awaiting_session(self) -> bool:
+        """Reuse a token which has no session yet, if it is still valid"""
+        awaiting, self._awaiting_session = self._awaiting_session, None
+        if awaiting is None:
+            return False
+        expiry, source = awaiting
+        if source != self._token_source() or datetime.now(timezone.utc) > expiry:
+            return False
+        self.access_token_expiry = expiry
+        return True
+
     async def __update_access_token(self, refresh: bool = False) -> bool:
         return_value = False
         id_token_response = 'idToken'
@@ -145,8 +213,11 @@ class Auth():
         expires_in_response = 'expiresIn'
 
         body: Union[str, Dict[str, Any]]
+        response: Optional[aiohttp.ClientResponse] = None
         try:
-            wrapper = APIWrapper(session=self._session, http_debug=self._http_debug)
+            wrapper = APIWrapper(
+                session=self._session, timeout=self._timeout, http_debug=self._http_debug
+            )
 
             if refresh:
                 _LOGGER.debug('Refreshing access token')
@@ -175,7 +246,7 @@ class Auth():
                 exception_class=AuthError)
 
             if response.status != 200:
-                await self.__handle_response_error(response, AuthError)
+                await self.__handle_response_error(response)
 
             json = await async_read_json(response)
             if json is None:
@@ -187,9 +258,10 @@ class Auth():
                 raise MfaRequired()
             access_token = json[id_token_response]
             refresh_token = json[refresh_token_response]
-            expiry = datetime.now() + timedelta(
-                seconds=int(json[expires_in_response]) - 10
-            )
+            lifetime = int(json[expires_in_response])
+            # No more than half the lifetime, so a new token is never already stale
+            margin = min(EXPIRY_MARGIN, max(lifetime, 0) // 2)
+            expiry = datetime.now(timezone.utc) + timedelta(seconds=lifetime - margin)
             self.access_token = access_token
             self.refresh_token = refresh_token
             self.access_token_expiry = expiry
@@ -201,16 +273,18 @@ class Auth():
             raise exception
         # The credentials were accepted, so a malformed response is not an AuthError
         except KeyError as exception:
+            status = response.status if response is not None else None
             raise APIError(
-                f"Error processing access token response ({response.status}). "
+                f"Error processing access token response ({status}). "
                 f"{exception} not found in json.",
-                status=response.status
+                status=status
             ) from exception
         except (TypeError, ValueError) as exception:
+            status = response.status if response is not None else None
             raise APIError(
-                f"Error processing access token response ({response.status}). \
+                f"Error processing access token response ({status}). \
 When calculating expiry date, got: {exception}.",
-                status=response.status
+                status=status
             ) from exception
         except APIError as exception:
             raise exception
@@ -288,7 +362,7 @@ When calculating expiry date, got: {exception}.",
             async with self._session.post(
                 url,
                 json=body,
-                timeout=aiohttp.ClientTimeout(total=10),
+                timeout=aiohttp.ClientTimeout(total=self._timeout),
                 allow_redirects=False,
             ) as response:
                 # Rate limiting and server errors are worth retrying, whatever the body
@@ -311,15 +385,15 @@ When calculating expiry date, got: {exception}.",
         except (aiohttp.ClientError, asyncio.TimeoutError):
             raise MfaError(0, "Could not contact the verification service") from None
 
-    async def __handle_response_error(
-        self,
-        response: aiohttp.ClientResponse,
-        error_class: Type[APIError]
-    ) -> NoReturn:
+    async def __handle_response_error(self, response: aiohttp.ClientResponse) -> NoReturn:
         status = response.status
-        body = await response.text()
+        body = await response.text(errors="replace")
 
         if self._http_debug:
             _LOGGER.debug(debug_error_body(body, getattr(response, "content_type", None)))
 
-        raise error_class(status, redact_body(body))
+        # The wrapper has already raised for error statuses, so this is an
+        # unexpected success status, which says nothing about the credentials
+        raise APIError(
+            f"Unexpected response ({status}) - {redact_body(body)}", status=status
+        )

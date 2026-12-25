@@ -19,13 +19,16 @@ _Unofficial API client for [Pod Point][pod_point_web] with a focus on home users
 pip install podpointclient
 ```
 
+Requires Python 3.11 or newer and aiohttp 3.9 or newer.
+
 ## Usage
 
 The [Pod Point Client][pod_point_client] supports the following methods:
 
 Method | Description
 ---|---
-`async_credentials_verified()` | *Verify that the credentials we have can pull _atleast_ one Pod* - Returns `bool`.
+`async_sign_in()` | *Sign in without requesting any pods* - Raises an error if signing in fails.
+`async_credentials_verified()` | *Sign in and check that the account has at least one pod* - Returns `bool`. `False` means that signing in worked but the account has no pods; rejected credentials raise `AuthError` or `SessionError`.
 `async_get_all_pods(perpage=5, includes=None)` | *Get all pods from a user's account* - Returns a list of `Pod` objects. Optional `includes` can be used to change what will be returned. Defaults to all data.
 `async_get_pods(perpage=5, page=1, includes=None)` | *Get pods from a user's account* - Returns a list of `Pod` objects. `perpage` can be 'all', or a number. Can get additional pages with `page` attribute. `includes` is a list of additional information pulled for the Pod. Pass an empty list to `includes` for minimal information or `None` for full data (defaults to `None`).
 `async_get_pod(pod_id=1234)` | *Gets an individual pod* - Returns a single `Pod`, or `None` if there is no match. *_NOTE: The Pod Point API does not support a single-pod return so this method gets all pods and filters._*
@@ -50,19 +53,28 @@ Method | Description
 
 ### Example
 
-Included in the project is `example.py` which walks through a common scenario: 
+Included in the project is `example.py` which walks through a common scenario:
 
 1. Get all pods
 1. Get firmware and serial number data for one pod
-1. Updating the schedule of an individual pod
-1. Confirm that it worked
-1. Get information from the last charge
+1. Get information from the last charge, the charge override and the connectivity status
+1. Refresh the access token
 
-> You must provide your email address and password to the script as detailed below:
+It only reads from your account. With `--write` it also changes your first charger: it disables the charging schedule, then sets and deletes a charge override.
+
+The email address and password are read from the `PODPOINT_EMAIL` and `PODPOINT_PASSWORD` environment variables, or you are prompted for them:
 
 ```bash
-python3 example.py --email PODPOINTEMAIL --password PODPOINTPASSWORD
+python3 example.py
 ```
+
+### Pagination
+
+`async_get_all_pods` and `async_get_all_charges` request every page, and de-duplicate the results.
+
+### Timeouts
+
+Pass `timeout`, in seconds, to `PodPointClient` to change how long it waits for each request. The default is 10.
 
 ### Closing the client
 
@@ -86,6 +98,8 @@ Pass `on_refresh_token` to `PodPointClient` to be told about new refresh tokens,
 
 Every error is an `APIError`, and errors raised from an HTTP response expose its status as `.status`.
 
+If Pod Point reject the access token with a `401`, the client refreshes it and retries the request once before raising.
+
 Error | Meaning
 ---|---
 `AuthError`, `SessionError` | *The email, password or refresh token was rejected* - Ask the user to sign in again.
@@ -93,14 +107,16 @@ Error | Meaning
 `MfaInvalidCode` | *The SMS code was wrong* - Ask for the code again. A subclass of `MfaError`.
 `MfaError` | *The SMS challenge could not be started or completed, including when the verification service could not be reached. `async_start_mfa` also raises it, with the response's `status`, for rate limiting or server errors* - A subclass of `AuthError`.
 `ApiConnectionError` | *Pod Point could not be reached* - Retry later.
-`ApiServerError` | *Rate limiting (429), a server error (5xx), a `403` which is not JSON (requests being blocked) or a sign-in throttled by Google, from any call except `async_start_mfa`* - A subclass of `ApiConnectionError`, never of `AuthError`. Retry later.
-`APIError` | *Anything else, such as an unexpected response* - The base class of all of these.
+`ApiTimeoutError` | *Pod Point did not reply in time. A write may still have been made* - A subclass of `ApiConnectionError`.
+`ApiServerError` | *Rate limiting (429), a server error (5xx), a `403` which is not JSON (requests being blocked) or a sign-in throttled by Google, from any call except `async_start_mfa`* - A subclass of `ApiConnectionError`, never of `AuthError`. `.retry_after` is the number of seconds to wait, from the `Retry-After` header, or `None`. Retry later.
+`ChargeOverrideValidationError` | *The duration given to `async_set_charge_override` is not valid* - Also a `ValueError`.
+`APIError` | *Anything else, such as an unexpected response or a pod which cannot be read* - The base class of all of these.
 
 ### Setting charging schedules
 
 > **NOTE:** According to Pod Point, schedules can take up to 5 minutes to be recognised by a device. This applies to both updating of a schedule affecting a device, and the device recognising that it is active/inactive due to entering/exiting a schedule window.
 
-Currently this client supports setting the same schedule across all days for the week. If the pod already has schedules, the start and end times of its first one are kept. By default it is designed to be used as an on/off switch for charging and creates a schedule lasting 1 second, from 00:00:00 - 00:00:01.
+`async_set_schedule` turns the schedule on or off for all days of the week. If the pod has one schedule for each of the seven days with times, each day's times are kept. Otherwise the start and end times of its first schedule are applied to every day. Without existing schedule times, by default it is designed to be used as an on/off switch for charging and creates a schedule lasting 1 second, from 00:00:00 - 00:00:01.
 
 Due to the delay in pods recognising that they are in/out of a schedule this realistically means charging is turned off when this schedule is enabled.
 

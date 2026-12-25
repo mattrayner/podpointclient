@@ -1,5 +1,38 @@
 # Pod Point Client Changelog
 
+## 2.2.0
+
+### Breaking changes
+
+* Require Python 3.11 or newer, dropping Python 3.9 and 3.10
+* Require aiohttp 3.9 or newer
+* `Auth.access_token_expiry` is timezone-aware (UTC). Compare it with `datetime.now(timezone.utc)`, not `datetime.now()`. A naive value assigned to it is treated as local time
+
+### All changes
+
+* Add `PodPointClient.async_sign_in`, to sign in without requesting pods. `async_credentials_verified` returning `False` means that the account has no pods
+* Add a `timeout` argument to `PodPointClient`
+* Add `ApiTimeoutError`, a subclass of `ApiConnectionError`, raised when Pod Point do not reply in time
+* Add `ApiServerError.retry_after`, from the `Retry-After` header
+* `ChargeOverrideValidationError` is now an `APIError` as well as a `ValueError`
+* Refresh the access token and retry the request once when Pod Point reject it with a `401`. If the new token is rejected within five minutes too, the `401` is raised without refreshing again
+* A failure to sign in during a request raises `APIError` without a status, so it is not mistaken for the response of the endpoint being called
+* Unexpected sign-in statuses and Google API key errors raise `APIError` instead of `AuthError` or `SessionError`
+* Keep the access token when creating a session is temporarily blocked or unavailable, instead of signing in again on every call
+* Skip charges, firmware and EVSEs which cannot be read, instead of failing the whole request. It still fails if none can be read, and if any pod cannot be, so that a list of pods is never incomplete
+* Use `page_count` from Pod Point when getting all pods or charges, and de-duplicate the results
+* Error pages which are not valid UTF-8 raise the usual errors, instead of `UnicodeDecodeError`
+* A timeout while reading a reply raises `ApiTimeoutError`
+* Get, set and delete charge overrides for Pod Home chargers using the charger override endpoints directly, without trying the legacy endpoint first
+* Read datetimes without an offset as UTC
+* Add `Pod.last_charge_cost`, and the `idle`, `pending` and `suspended-evse` values of `StatusKeyName`
+* Deleting a charge override which does not exist (`404`) counts as done
+* `async_set_schedule` keeps each day's times when the pod has a schedule with times for all seven days
+* `example.py` only reads from your account unless `--write` is given, and reads credentials from environment variables or prompts instead of command line arguments
+* Move package metadata from `setup.py` to `pyproject.toml`, and remove the stray `__init__.py` at the root of the repository
+* Test against Python 3.11 to 3.15, the lowest supported aiohttp and, weekly, the newest one
+* Release only commits which are on `main`, building the package separately from the tests
+
 ## 2.1.1
 
 * A temporarily blocked request (a `403` without a JSON body) to a Pod Home endpoint raises `ApiServerError`, instead of being treated as a charger without Pod Home support or triggering a fallback

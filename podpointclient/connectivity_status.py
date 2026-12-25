@@ -2,7 +2,8 @@
 
 from datetime import datetime
 from typing import Dict, Any, List, Optional
-from .helpers.functions import lazy_convert_to_datetime, lazy_iso_format_datetime
+from .errors import APIError
+from .helpers.functions import build_each, lazy_convert_to_datetime, lazy_iso_format_datetime
 import json
 
 # {
@@ -144,9 +145,10 @@ class ConnectivityStatus:
         self.ppid: Optional[str] = data.get('ppid', None)
         self.connected_components: List[str] = data.get('connectedComponents') or []
 
-        self.evses: List[Evse] = []
-        for evse in (item for item in data.get('evses') or [] if item is not None):
-            self.evses.append(Evse(data=evse))
+        evses_data = data.get('evses') or []
+        if not isinstance(evses_data, list):
+            raise APIError("Unexpected connectivity status response from Pod Point")
+        self.evses: List[Evse] = build_each(lambda item: Evse(data=item), evses_data, 'evse')
 
     @property
     def dict(self) -> Dict[str, Any]:

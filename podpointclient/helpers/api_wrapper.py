@@ -1,19 +1,48 @@
 """Wrapper around calls to the pod point API"""
 import asyncio
+import re
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from typing import Any, Dict, NoReturn, Optional, Type
 import time
 import logging
 from socket import gaierror
 import aiohttp
 
-from ..errors import APIError, AuthError, SessionError, ApiConnectionError, ApiServerError
-from .functions import is_temporary_error
+from ..errors import APIError, AuthError, SessionError, ApiConnectionError, ApiTimeoutError, ApiServerError
+from .functions import is_api_key_error, is_temporary_error
 from .redact import debug_error_body, redact_body, redact_text
 
 TIMEOUT=10
 HEADERS = {"Content-type": "application/json; charset=UTF-8"}
+# The longest wait to report from a Retry-After header, in seconds
+MAX_RETRY_AFTER = 3600
+# The statuses which mean that sign in or session creation rejected the credentials
+REJECTION_STATUSES = (400, 401, 403, 422)
 
 _LOGGER: logging.Logger = logging.getLogger(__package__)
+
+
+def _retry_after(value: Any) -> Optional[float]:
+    """Seconds to wait, from a Retry-After header holding seconds or an HTTP date"""
+    if not isinstance(value, str):
+        return None
+
+    value = value.strip()
+    try:
+        if re.fullmatch(r"\d+", value, re.ASCII):
+            seconds = float(value)
+        else:
+            date = parsedate_to_datetime(value)
+            if date.tzinfo is None:
+                date = date.replace(tzinfo=timezone.utc)
+            seconds = (date - datetime.now(timezone.utc)).total_seconds()
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+    if seconds < 0:
+        return None
+    return min(seconds, MAX_RETRY_AFTER)
 
 
 class APIWrapper:
@@ -227,7 +256,7 @@ Received a None response when querying."
         except asyncio.TimeoutError as exception:
             message = redact_text(f"Timeout error fetching information from {url} - {exception}")
             # aiohttp errors can hold the request URL, so are not chained
-            raise ApiConnectionError(message) from None
+            raise ApiTimeoutError(message) from None
 
         except (KeyError, TypeError) as exception:
             _LOGGER.error(
@@ -281,13 +310,22 @@ Received a None response when querying."
     ) -> NoReturn:
         status = response.status
         content_type = getattr(response, "content_type", None)
-        body = await response.text()
+        body = await response.text(errors="replace")
 
         if self._http_debug:
             _LOGGER.debug(debug_error_body(body, content_type))
 
         if is_temporary_error(status, body):
-            raise ApiServerError(status, redact_body(body))
+            headers = getattr(response, "headers", None) or {}
+            raise ApiServerError(
+                status, redact_body(body), retry_after=_retry_after(headers.get("Retry-After"))
+            )
+
+        # Anything else must not tell the caller that their credentials are wrong
+        if issubclass(exception_class, (AuthError, SessionError)) and (
+            status not in REJECTION_STATUSES or is_api_key_error(status, body)
+        ):
+            raise APIError(f"Request failed ({status}) - {redact_body(body)}", status=status)
 
         error = exception_class(status, redact_body(body))
         error.status = status

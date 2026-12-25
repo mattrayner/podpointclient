@@ -1,15 +1,15 @@
 """A set of helper functions used internally"""
-from typing import Any, Dict, Optional, cast
+from typing import Any, Callable, Dict, Iterable, List, Optional, TypeVar, cast
 import asyncio
 import logging
-from datetime import datetime
+from datetime import datetime, timezone
 from json import loads
 import re
 from urllib.parse import quote
 
 import aiohttp
 
-from ..errors import APIError, ApiConnectionError
+from ..errors import APIError, ApiConnectionError, ApiTimeoutError
 from .redact import redact_text
 
 
@@ -20,6 +20,8 @@ HEADERS = {"Content-type": "application/json; charset=UTF-8"}
 # messages, which must not look like rejected credentials.
 TEMPORARY_ERROR_MESSAGES = ("TOO_MANY_ATTEMPTS_TRY_LATER", "QUOTA_EXCEEDED")
 TEMPORARY_ERROR_REASONS = ("rateLimitExceeded", "userRateLimitExceeded")
+# Google's messages when our API key, rather than the credentials, is the problem
+API_KEY_ERROR_MESSAGES = ("API key not valid", "API key expired")
 
 _LOGGER: logging.Logger = logging.getLogger(__package__)
 
@@ -54,7 +56,13 @@ async def async_read_json_value(response: aiohttp.ClientResponse) -> Any:
             f"Invalid JSON in response ({response.status}) from Pod Point",
             status=response.status
         ) from exception
-    except (aiohttp.ClientError, asyncio.TimeoutError) as exception:
+    # Before ClientError, as aiohttp's timeouts are both
+    except asyncio.TimeoutError as exception:
+        raise ApiTimeoutError(
+            f"Timeout reading response from Pod Point - {redact_text(exception)}",
+            status=response.status
+        ) from None
+    except aiohttp.ClientError as exception:
         raise ApiConnectionError(
             f"Error reading response from Pod Point - {redact_text(exception)}",
             status=response.status
@@ -75,7 +83,7 @@ async def async_read_json(response: aiohttp.ClientResponse) -> Optional[Dict[str
 def is_temporary_error(status: int, body: Any) -> bool:
     """Is an error response temporary (rate limiting or a server error), rather
     than a rejection of the request or credentials?"""
-    if status == 429 or status >= 500:
+    if status in (408, 429) or status >= 500:
         return True
 
     try:
@@ -101,8 +109,24 @@ def is_temporary_error(status: int, body: Any) -> bool:
         return True
     return bool(error_status == "RESOURCE_EXHAUSTED")
 
+def is_api_key_error(status: int, body: Any) -> bool:
+    """Has Google rejected the API key, which says nothing about the credentials?"""
+    if status != 400:
+        return False
+
+    try:
+        if isinstance(body, str):
+            body = loads(body)
+        message = body["error"]["message"]
+    except (ValueError, TypeError, KeyError, RecursionError):
+        return False
+
+    return isinstance(message, str) and message.startswith(API_KEY_ERROR_MESSAGES)
+
 def lazy_convert_to_datetime(date_string: Optional[str]) -> Optional[datetime]:
-    """Convert a string datetime representation to a time-zoned datetime object."""
+    """Convert a string datetime representation to a time-zoned datetime object.
+
+    A string without an offset is taken to be UTC."""
     if date_string is None or not isinstance(date_string, str):
         return None
 
@@ -129,6 +153,9 @@ def lazy_convert_to_datetime(date_string: Optional[str]) -> Optional[datetime]:
             redact_text(error)
         )
 
+    if date_time is not None and date_time.tzinfo is None:
+        date_time = date_time.replace(tzinfo=timezone.utc)
+
     return date_time
 
 def lazy_iso_format_datetime(date_time: Optional[datetime]) -> Optional[str]:
@@ -137,3 +164,32 @@ def lazy_iso_format_datetime(date_time: Optional[datetime]) -> Optional[str]:
         return None
 
     return date_time.isoformat()
+
+_Built = TypeVar("_Built")
+
+def build_each(
+    build: Callable[[Any], _Built],
+    items: Iterable[Any],
+    item_type: str,
+    require_one: bool = True
+) -> List[_Built]:
+    """Build an object for each item which is not null, skipping any which cannot be read.
+
+    Raises an APIError if none of them can be, as that is not the same as having none,
+    unless require_one is False because the caller checks that itself."""
+    built: List[_Built] = []
+    skipped = False
+    for item in items:
+        if item is None:
+            continue
+        try:
+            built.append(build(item))
+        except (AttributeError, KeyError, TypeError, ValueError) as error:
+            skipped = True
+            # The item and the error message can both hold personal information
+            _LOGGER.warning(
+                "Skipping a %s which could not be read (%s)", item_type, type(error).__name__
+            )
+    if require_one and skipped and not built:
+        raise APIError(f"Unable to read any {item_type} from Pod Point")
+    return built

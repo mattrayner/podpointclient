@@ -23,6 +23,9 @@ from podpointclient.pod import StatusName, StatusKeyName
         "CHARGING": "charging",
         "OUT_OF_SERVICE": "out-of-service",
         "SUSPENDED_EV": "suspended-ev",
+        "IDLE": "idle",
+        "PENDING": "pending",
+        "SUSPENDED_EVSE": "suspended-evse",
     }),
 ])
 def test_string_enum_behaviour(enum_class, expected):

@@ -269,3 +269,42 @@ async def test_mfa_does_not_follow_redirects(client):
         with pytest.raises(MfaError):
             await client.auth._mfa_request("https://example.com/mfa", {"code": "1"})
         assert {url.host for _, url in m.requests} == {"example.com"}
+
+
+@pytest.fixture(name="pod_home")
+def pod_home_fixture(pod):
+    pod.smart_charging_status = "INACTIVE"
+    return pod
+
+
+async def test_pod_home_overrides_skip_the_legacy_endpoint(client, pod_home):
+    with aioresponses() as m:
+        m.post(OVERRIDES, payload=[{"requestedAt": iso(), "endAt": iso(hours=1)}])
+        m.get(OVERRIDES, payload=[{"requestedAt": iso(), "endAt": iso(hours=1)}])
+        m.delete(OVERRIDES, status=204)
+
+        assert (await client.async_set_charge_override(pod_home, hours=1)).active
+        assert (await client.async_get_charge_override(pod_home)).active
+        assert await client.async_delete_charge_override(pod_home) is True
+        assert {url.path for _, url in m.requests} == {"/chargers/PSL-1/charge-overrides"}
+
+
+@pytest.mark.parametrize("legacy_status", [404, 403])
+async def test_deleting_a_missing_override_succeeds(client, pod, legacy_status):
+    with aioresponses() as m:
+        m.delete(LEGACY, status=legacy_status, payload={})
+        m.delete(OVERRIDES, status=404, payload={})
+        assert await client.async_delete_charge_override(pod) is True
+
+
+async def test_deleting_a_missing_pod_home_override_succeeds(client, pod_home):
+    with aioresponses() as m:
+        m.delete(OVERRIDES, status=404, payload={})
+        assert await client.async_delete_charge_override(pod_home) is True
+
+
+async def test_other_delete_errors_are_still_raised(client, pod_home):
+    with aioresponses() as m:
+        m.delete(OVERRIDES, status=403, payload={})
+        with pytest.raises(APIError):
+            await client.async_delete_charge_override(pod_home)
