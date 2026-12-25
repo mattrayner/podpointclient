@@ -3,6 +3,9 @@
 ## 2.2.1
 
 * `async_get_charge_override` falls back to the Pod Home endpoint when the legacy one returns `403`, as setting and deleting an override already did
+* `async_set_smart_charging` treats a `400` response as success when Pod Point already report the requested smart-charging state
+* Reject `None` identifiers in `path_segment` and missing `user_id` values when creating a session
+* Avoid chaining raw `JSONDecodeError` bodies on invalid JSON responses, and explicitly release bodyless write responses
 
 ## 2.2.0
 
