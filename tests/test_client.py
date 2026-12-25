@@ -1176,15 +1176,15 @@ async def test_set_schedule_with_an_unreadable_non_201_body_returns_false(failur
 
 
 async def test_set_charge_mode_manual_falls_back_to_pod_home_charge_overrides_on_403():
-    pod = Pod(data={"unit_id": 192724, "ppid": "PSL-266056"})
+    pod = Pod(data={"unit_id": 198765, "ppid": "PSL-123456"})
     with aioresponses() as m:
         m.put(
-            "https://mobile-api.pod-point.com/api3/v5/units/192724/charge-override",
+            "https://mobile-api.pod-point.com/api3/v5/units/198765/charge-override",
             status=403,
             payload={},
         )
         m.post(
-            "https://mobile-api.pod-point.com/chargers/PSL-266056/charge-overrides",
+            "https://mobile-api.pod-point.com/chargers/PSL-123456/charge-overrides",
             status=200,
             payload=[
                 {
@@ -1192,7 +1192,7 @@ async def test_set_charge_mode_manual_falls_back_to_pod_home_charge_overrides_on
                     "requestedAt": "2026-12-23T00:35:00Z",
                     "receivedAt": "2026-12-23T00:35:01Z",
                     "endAt": None,
-                    "chargingStation": {"ppid": "PSL-266056"},
+                    "chargingStation": {"ppid": "PSL-123456"},
                 }
             ],
         )
@@ -1204,20 +1204,20 @@ async def test_set_charge_mode_manual_falls_back_to_pod_home_charge_overrides_on
 
 
 async def test_set_charge_mode_manual_falls_back_to_delegated_controls_when_override_rejected():
-    pod = Pod(data={"unit_id": 192724, "ppid": "PSL-266056"})
+    pod = Pod(data={"unit_id": 198765, "ppid": "PSL-123456"})
     with aioresponses() as m:
         m.put(
-            "https://mobile-api.pod-point.com/api3/v5/units/192724/charge-override",
+            "https://mobile-api.pod-point.com/api3/v5/units/198765/charge-override",
             status=403,
             payload={},
         )
         m.post(
-            "https://mobile-api.pod-point.com/chargers/PSL-266056/charge-overrides",
+            "https://mobile-api.pod-point.com/chargers/PSL-123456/charge-overrides",
             status=403,
             payload={},
         )
         m.patch(
-            "https://mobile-api.pod-point.com/smart-charging/delegated-controls/PSL-266056",
+            "https://mobile-api.pod-point.com/smart-charging/delegated-controls/PSL-123456",
             status=204,
         )
 
@@ -1228,20 +1228,20 @@ async def test_set_charge_mode_manual_falls_back_to_delegated_controls_when_over
 
 
 async def test_set_charge_mode_smart_falls_back_to_pod_home_on_403():
-    pod = Pod(data={"unit_id": 192724, "ppid": "PSL-266056"})
+    pod = Pod(data={"unit_id": 198765, "ppid": "PSL-123456"})
     with aioresponses() as m:
         m.delete(
-            "https://mobile-api.pod-point.com/api3/v5/units/192724/charge-override",
+            "https://mobile-api.pod-point.com/api3/v5/units/198765/charge-override",
             status=403,
             payload={},
         )
         m.delete(
-            "https://mobile-api.pod-point.com/chargers/PSL-266056/charge-overrides",
+            "https://mobile-api.pod-point.com/chargers/PSL-123456/charge-overrides",
             status=404,
             payload={},
         )
         m.patch(
-            "https://mobile-api.pod-point.com/smart-charging/delegated-controls/PSL-266056",
+            "https://mobile-api.pod-point.com/smart-charging/delegated-controls/PSL-123456",
             status=204,
         )
 
@@ -1252,15 +1252,15 @@ async def test_set_charge_mode_smart_falls_back_to_pod_home_on_403():
 
 
 async def test_set_and_delete_charge_override_fall_back_to_pod_home_on_403():
-    pod = Pod(data={"unit_id": 192724, "ppid": "PSL-266056"})
+    pod = Pod(data={"unit_id": 198765, "ppid": "PSL-123456"})
     with aioresponses() as m:
         m.put(
-            "https://mobile-api.pod-point.com/api3/v5/units/192724/charge-override",
+            "https://mobile-api.pod-point.com/api3/v5/units/198765/charge-override",
             status=403,
             payload={},
         )
         m.post(
-            "https://mobile-api.pod-point.com/chargers/PSL-266056/charge-overrides",
+            "https://mobile-api.pod-point.com/chargers/PSL-123456/charge-overrides",
             status=200,
             payload=[
                 {
@@ -1268,17 +1268,17 @@ async def test_set_and_delete_charge_override_fall_back_to_pod_home_on_403():
                     "requestedAt": "2026-12-23T00:35:00Z",
                     "receivedAt": "2026-12-23T00:35:01Z",
                     "endAt": "2026-12-23T01:35:00Z",
-                    "chargingStation": {"ppid": "PSL-266056"},
+                    "chargingStation": {"ppid": "PSL-123456"},
                 }
             ],
         )
         m.delete(
-            "https://mobile-api.pod-point.com/api3/v5/units/192724/charge-override",
+            "https://mobile-api.pod-point.com/api3/v5/units/198765/charge-override",
             status=403,
             payload={},
         )
         m.delete(
-            "https://mobile-api.pod-point.com/chargers/PSL-266056/charge-overrides",
+            "https://mobile-api.pod-point.com/chargers/PSL-123456/charge-overrides",
             status=200,
         )
 
@@ -1287,21 +1287,21 @@ async def test_set_and_delete_charge_override_fall_back_to_pod_home_on_403():
             with patch.object(client.auth, "async_update_access_token", AsyncMock()):
                 override = await client.async_set_charge_override(pod=pod, hours=1)
                 assert override is not None
-                assert override.ppid == "PSL-266056"
+                assert override.ppid == "PSL-123456"
                 assert override.ends_at is not None
                 assert await client.async_delete_charge_override(pod=pod) is True
 
 
 async def test_pod_home_smart_charging_overrides_and_manual_schedules():
-    pod = Pod(data={"unit_id": 192724, "ppid": "PSL-266056"})
+    pod = Pod(data={"unit_id": 198765, "ppid": "PSL-123456"})
     with aioresponses() as m:
         m.get(
-            "https://mobile-api.pod-point.com/smart-charging/delegated-controls/PSL-266056",
+            "https://mobile-api.pod-point.com/smart-charging/delegated-controls/PSL-123456",
             status=200,
             payload={"status": "INACTIVE"},
         )
         m.get(
-            "https://mobile-api.pod-point.com/chargers/PSL-266056/charge-overrides",
+            "https://mobile-api.pod-point.com/chargers/PSL-123456/charge-overrides",
             status=200,
             payload=[
                 {
@@ -1310,19 +1310,19 @@ async def test_pod_home_smart_charging_overrides_and_manual_schedules():
                     "receivedAt": "2026-12-22T10:00:01Z",
                     "endAt": None,
                     "deletedAt": "2026-12-22T11:00:00Z",
-                    "chargingStation": {"ppid": "PSL-266056"},
+                    "chargingStation": {"ppid": "PSL-123456"},
                 },
                 {
                     "id": "ovr-active",
                     "requestedAt": "2026-12-23T00:55:00Z",
                     "receivedAt": "2026-12-23T00:55:01Z",
                     "endAt": None,
-                    "chargingStation": {"ppid": "PSL-266056"},
+                    "chargingStation": {"ppid": "PSL-123456"},
                 },
             ],
         )
         m.get(
-            "https://mobile-api.pod-point.com/chargers/PSL-266056/manual-schedules",
+            "https://mobile-api.pod-point.com/chargers/PSL-123456/manual-schedules",
             status=200,
             payload={
                 "data": [
@@ -1338,7 +1338,7 @@ async def test_pod_home_smart_charging_overrides_and_manual_schedules():
             },
         )
         m.post(
-            "https://mobile-api.pod-point.com/chargers/PSL-266056/charge-overrides",
+            "https://mobile-api.pod-point.com/chargers/PSL-123456/charge-overrides",
             status=200,
             payload=[
                 {
@@ -1346,12 +1346,12 @@ async def test_pod_home_smart_charging_overrides_and_manual_schedules():
                     "requestedAt": "2026-12-23T00:56:00Z",
                     "receivedAt": "2026-12-23T00:56:01Z",
                     "endAt": None,
-                    "chargingStation": {"ppid": "PSL-266056"},
+                    "chargingStation": {"ppid": "PSL-123456"},
                 }
             ],
         )
         m.delete(
-            "https://mobile-api.pod-point.com/chargers/PSL-266056/charge-overrides",
+            "https://mobile-api.pod-point.com/chargers/PSL-123456/charge-overrides",
             status=200,
         )
 

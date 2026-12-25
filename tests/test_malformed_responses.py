@@ -13,7 +13,7 @@ from podpointclient.factories import (
     UserFactory,
 )
 
-SECRET = "PSL-266056"
+SECRET = "PSL-123456"
 
 
 @pytest.mark.parametrize("build,key,bad", [

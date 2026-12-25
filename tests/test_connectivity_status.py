@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 @pytest.fixture
 def connectivity_state_data():
     return {
-        "ppid": "PSL-266056",
+        "ppid": "PSL-123456",
         "evses": [{
             "id": 1,
             "connectivityState": {
@@ -38,7 +38,7 @@ def connectivity_state_data():
 
 def test_connectivity_state_initialization(connectivity_state_data):
     cs = ConnectivityStatus(connectivity_state_data)
-    assert cs.ppid == "PSL-266056"
+    assert cs.ppid == "PSL-123456"
     assert cs.connected_components == ["evses"]
     assert len(cs.evses) == 1
 
@@ -103,7 +103,7 @@ def test_connectivity_status_serialisation(connectivity_state_data):
     expected_evse["connectivityState"]["connectionStartedAt"] = "2024-04-05T18:26:26.819000+00:00"
 
     assert cs.dict == {
-        "ppid": "PSL-266056",
+        "ppid": "PSL-123456",
         "connected_components": ["evses"],
         "evses": [expected_evse],
     }
