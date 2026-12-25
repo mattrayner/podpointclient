@@ -10,13 +10,15 @@ from socket import gaierror
 import aiohttp
 
 from ..errors import APIError, AuthError, SessionError, ApiConnectionError, ApiTimeoutError, ApiServerError
-from .functions import is_temporary_error
+from .functions import is_api_key_error, is_temporary_error
 from .redact import debug_error_body, redact_body, redact_text
 
 TIMEOUT=10
 HEADERS = {"Content-type": "application/json; charset=UTF-8"}
 # The longest wait to report from a Retry-After header, in seconds
 MAX_RETRY_AFTER = 3600
+# The statuses which mean that sign in or session creation rejected the credentials
+REJECTION_STATUSES = (400, 401, 403, 422)
 
 _LOGGER: logging.Logger = logging.getLogger(__package__)
 
@@ -318,6 +320,12 @@ Received a None response when querying."
             raise ApiServerError(
                 status, redact_body(body), retry_after=_retry_after(headers.get("Retry-After"))
             )
+
+        # Anything else must not tell the caller that their credentials are wrong
+        if issubclass(exception_class, (AuthError, SessionError)) and (
+            status not in REJECTION_STATUSES or is_api_key_error(status, body)
+        ):
+            raise APIError(f"Request failed ({status}) - {redact_body(body)}", status=status)
 
         error = exception_class(status, redact_body(body))
         error.status = status

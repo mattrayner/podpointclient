@@ -3,7 +3,7 @@
 import asyncio
 import logging
 from datetime import datetime, timedelta, timezone
-from typing import Any, Callable, Dict, NoReturn, Optional, Tuple, Type, Union
+from typing import Any, Callable, Dict, NoReturn, Optional, Tuple, Union
 from urllib.parse import urlencode
 
 import aiohttp
@@ -231,7 +231,7 @@ class Auth():
                 exception_class=AuthError)
 
             if response.status != 200:
-                await self.__handle_response_error(response, AuthError)
+                await self.__handle_response_error(response)
 
             json = await async_read_json(response)
             if json is None:
@@ -368,15 +368,15 @@ When calculating expiry date, got: {exception}.",
         except (aiohttp.ClientError, asyncio.TimeoutError):
             raise MfaError(0, "Could not contact the verification service") from None
 
-    async def __handle_response_error(
-        self,
-        response: aiohttp.ClientResponse,
-        error_class: Type[APIError]
-    ) -> NoReturn:
+    async def __handle_response_error(self, response: aiohttp.ClientResponse) -> NoReturn:
         status = response.status
         body = await response.text()
 
         if self._http_debug:
             _LOGGER.debug(debug_error_body(body, getattr(response, "content_type", None)))
 
-        raise error_class(status, redact_body(body))
+        # The wrapper has already raised for error statuses, so this is an
+        # unexpected success status, which says nothing about the credentials
+        raise APIError(
+            f"Unexpected response ({status}) - {redact_body(body)}", status=status
+        )

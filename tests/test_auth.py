@@ -141,8 +141,10 @@ async def test_auth_with_auth_error(aiohttp_client):
         async with aiohttp.ClientSession() as session:
             auth = subject(session)
 
-            with pytest.raises(AuthError) as e_info:
+            with pytest.raises(APIError) as e_info:
                 await auth.async_update_access_token()
+
+            assert not isinstance(e_info.value, AuthError)
 
 @pytest.mark.asyncio
 async def test_update_access_token_when_expired(aiohttp_client):
@@ -478,7 +480,7 @@ async def test_error_response_body_logged_with_http_debug(caplog):
             auth = Auth(EMAIL, PASSWORD, session, http_debug=True)
 
             with caplog.at_level(logging.DEBUG):
-                with pytest.raises(AuthError, match=r"\(201\) - <non-JSON body omitted"):
+                with pytest.raises(APIError, match=r"\(201\) - <non-JSON body omitted"):
                     await auth.async_update_access_token()
 
             assert "Non-JSON error body (application/json): debug body" in caplog.messages

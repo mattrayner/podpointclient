@@ -20,6 +20,8 @@ HEADERS = {"Content-type": "application/json; charset=UTF-8"}
 # messages, which must not look like rejected credentials.
 TEMPORARY_ERROR_MESSAGES = ("TOO_MANY_ATTEMPTS_TRY_LATER", "QUOTA_EXCEEDED")
 TEMPORARY_ERROR_REASONS = ("rateLimitExceeded", "userRateLimitExceeded")
+# Google's messages when our API key, rather than the credentials, is the problem
+API_KEY_ERROR_MESSAGES = ("API key not valid", "API key expired")
 
 _LOGGER: logging.Logger = logging.getLogger(__package__)
 
@@ -75,7 +77,7 @@ async def async_read_json(response: aiohttp.ClientResponse) -> Optional[Dict[str
 def is_temporary_error(status: int, body: Any) -> bool:
     """Is an error response temporary (rate limiting or a server error), rather
     than a rejection of the request or credentials?"""
-    if status == 429 or status >= 500:
+    if status in (408, 429) or status >= 500:
         return True
 
     try:
@@ -100,6 +102,20 @@ def is_temporary_error(status: int, body: Any) -> bool:
     if any(reason in TEMPORARY_ERROR_REASONS for reason in reasons):
         return True
     return bool(error_status == "RESOURCE_EXHAUSTED")
+
+def is_api_key_error(status: int, body: Any) -> bool:
+    """Has Google rejected the API key, which says nothing about the credentials?"""
+    if status != 400:
+        return False
+
+    try:
+        if isinstance(body, str):
+            body = loads(body)
+        message = body["error"]["message"]
+    except (ValueError, TypeError, KeyError, RecursionError):
+        return False
+
+    return isinstance(message, str) and message.startswith(API_KEY_ERROR_MESSAGES)
 
 def lazy_convert_to_datetime(date_string: Optional[str]) -> Optional[datetime]:
     """Convert a string datetime representation to a time-zoned datetime object."""

@@ -296,3 +296,39 @@ async def test_timeout_is_used_for_every_request(mock, kwargs, expected):
 
     totals = [call.kwargs["timeout"].total for calls in mock.requests.values() for call in calls]
     assert totals == [expected] * 3
+
+
+@pytest.mark.parametrize("status,exception_class", [
+    (400, None), (401, None), (403, None), (422, None),
+    (302, APIError), (404, APIError), (410, APIError), (408, ApiServerError),
+])
+@pytest.mark.parametrize("url,rejection", [(SIGN_IN, AuthError), (SESSION, SessionError)])
+async def test_only_rejections_blame_the_credentials(url, rejection, status, exception_class):
+    with aioresponses() as m:
+        m.post(url, status=status, payload={"error": {"message": "NO"}})
+        m.post(SIGN_IN, payload=sign_in_payload())
+        async with aiohttp.ClientSession() as session:
+            with pytest.raises(APIError) as exc_info:
+                await Auth(EMAIL, PASSWORD, session).async_update_access_token()
+
+    assert type(exc_info.value) is (exception_class or rejection)
+    assert exc_info.value.status == status
+
+
+@pytest.mark.parametrize("message", [
+    "API key not valid. Please pass a valid API key.",
+    "API key expired. Please renew the API key.",
+])
+async def test_bad_api_key_keeps_the_refresh_token(message):
+    payload = {"error": {"code": 400, "message": message, "status": "INVALID_ARGUMENT"}}
+    with aioresponses() as m:
+        m.post(REFRESH, status=400, payload=payload)
+        async with aiohttp.ClientSession() as session:
+            auth = Auth(EMAIL, PASSWORD, session, refresh_token="saved")
+            with pytest.raises(APIError) as exc_info:
+                await auth.async_update_access_token()
+
+        assert posts(m, SIGN_IN) == 0
+    assert type(exc_info.value) is APIError
+    assert exc_info.value.status == 400
+    assert auth.refresh_token == "saved"
