@@ -1,7 +1,7 @@
 """PodPoint Basic API Client."""
 import asyncio
 import logging
-from typing import Callable, Dict, Any, List, Optional, Union
+from typing import Awaitable, Callable, Dict, Any, List, Optional, Set, Tuple, TypeVar, Union
 from datetime import datetime, timedelta, timezone
 
 import aiohttp
@@ -58,6 +58,25 @@ def _is_rejection(exception: APIError, *statuses: int) -> bool:
     A temporary block can also have a status of 403, but raises ApiServerError. It
     says nothing about what the charger supports, so must not trigger a fallback."""
     return exception.status in statuses and not isinstance(exception, ApiConnectionError)
+
+_Item = TypeVar("_Item", Pod, Charge)
+# The objects on a page, how many entries it held (None if it had no list), and the
+# total number of pages if the response said
+_Page = Tuple[List[_Item], Optional[int], Optional[int]]
+
+def _page(items: List[_Item], response: Optional[Dict[str, Any]], key: str) -> "_Page[_Item]":
+    """Describe a page of results, for reading every page"""
+    response = response or {}
+    raw_items = response.get(key)
+    meta = response.get("meta")
+    pagination = meta.get("pagination") if isinstance(meta, dict) else None
+    page_count = pagination.get("page_count") if isinstance(pagination, dict) else None
+
+    return (
+        items,
+        len(raw_items) if isinstance(raw_items, list) else None,
+        page_count if type(page_count) is int else None,  # pylint: disable=unidiomatic-typecheck
+    )
 
 class PodPointClient:
     """API Client for communicating with Pod Point."""
@@ -121,26 +140,10 @@ class PodPointClient:
         includes: Union[List[str], None] = None
     ) -> List[Pod]:
         """Get all pods from the API"""
-        page = 1
-        pods: List[Pod] = []
-        page_size = self._page_size(perpage)
-
-        more_pods = True
-        while more_pods:
-            new_pods: List[Pod] = await self.async_get_pods(
-                perpage=perpage,
-                page=page,
-                includes=includes
-            )
-            # Should be replaced by reading "meta > pagination > page_count" but
-            # would require a larger refactor
-            if page_size is None or len(new_pods) < page_size:
-                more_pods = False
-
-            pods.extend(new_pods)
-            page += 1
-
-        return pods
+        return await self._async_get_all(
+            lambda page: self._async_get_pods_page(perpage=perpage, page=page, includes=includes),
+            self._page_size(perpage)
+        )
 
     async def async_get_pods(
         self,
@@ -149,6 +152,16 @@ class PodPointClient:
         includes: Union[List[str], None] = None
     ) -> List[Pod]:
         """Get pods from the API"""
+        pods, _, _ = await self._async_get_pods_page(perpage=perpage, page=page, includes=includes)
+        return pods
+
+    async def _async_get_pods_page(
+        self,
+        perpage: Union[str, int],
+        page: Union[str, int],
+        includes: Union[List[str], None]
+    ) -> "_Page[Pod]":
+        """Get one page of pods, along with its pagination details"""
         await self.auth.async_update_access_token()
 
         if includes is None:
@@ -168,7 +181,7 @@ class PodPointClient:
 
         pods = PodFactory().build_pods(pods_response=json)
 
-        return pods
+        return _page(pods, json, "pods")
 
     async def async_get_pod(self, pod_id: int) -> Optional[Pod]:
         """Get specific pod from the API"""
@@ -215,22 +228,10 @@ class PodPointClient:
         perpage: Union[str, int] = 50
     ) -> List[Charge]:
         """Get all charges from the API"""
-        page = 1
-        charges: List[Charge] = []
-        page_size = self._page_size(perpage)
-
-        more_charges = True
-        while more_charges:
-            new_charges: List[Charge] = await self.async_get_charges(perpage=perpage, page=page)
-            # Should be replaced by reading "meta > pagination > page_count" but
-            # would require a larger refactor
-            if page_size is None or len(new_charges) < page_size:
-                more_charges = False
-
-            charges.extend(new_charges)
-            page += 1
-
-        return charges
+        return await self._async_get_all(
+            lambda page: self._async_get_charges_page(perpage=perpage, page=page),
+            self._page_size(perpage)
+        )
 
     async def async_get_charges(
         self,
@@ -238,6 +239,15 @@ class PodPointClient:
         page: Union[str, int] = 1
     ) -> List[Charge]:
         """Get charges from the API."""
+        charges, _, _ = await self._async_get_charges_page(perpage=perpage, page=page)
+        return charges
+
+    async def _async_get_charges_page(
+        self,
+        perpage: Union[str, int],
+        page: Union[str, int]
+    ) -> "_Page[Charge]":
+        """Get one page of charges, along with its pagination details"""
         await self.auth.async_update_access_token()
 
         response = await self.api_wrapper.get(
@@ -252,7 +262,7 @@ class PodPointClient:
 
         charges = ChargeFactory().build_charges(charge_response=json)
 
-        return charges
+        return _page(charges, json, "charges")
 
     async def async_get_firmware(self, pod: Pod) -> List[Firmware]:
         """Get firmware information for a given unit."""
@@ -732,6 +742,48 @@ class PodPointClient:
         d_list = list(map(lambda schedule: schedule.dict, schedules))
 
         return {"data": d_list}
+
+    async def _async_get_all(
+        self,
+        fetch: Callable[[int], Awaitable["_Page[_Item]"]],
+        page_size: Optional[int]
+    ) -> List[_Item]:
+        """Read every page, dropping repeated ids. Any error is raised, so that a
+        partial list is never returned."""
+        items: List[_Item] = []
+        seen: Set[int] = set()
+        page = 1
+
+        while True:
+            new_items, raw_count, page_count = await fetch(page)
+            if raw_count is None:
+                if page > 1:
+                    raise APIError("Pod Point returned a page of results without a list")
+                break
+
+            ids = {item.id for item in new_items if item.id is not None}
+            adds_ids = not ids <= seen
+            # The same results again, as if `page` had been ignored
+            if page > 1 and ids and not adds_ids:
+                break
+
+            for item in new_items:
+                if item.id is not None:
+                    if item.id in seen:
+                        continue
+                    seen.add(item.id)
+                items.append(item)
+
+            if raw_count == 0:
+                break
+            if page_count is not None:
+                if page >= page_count:
+                    break
+            elif not adds_ids or page_size is None or raw_count < page_size:
+                break
+            page += 1
+
+        return items
 
     def _page_size(self, perpage: Union[str, int]) -> Union[int, None]:
         """The number of results a full page holds, None if there is only one page"""
