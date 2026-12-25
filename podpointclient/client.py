@@ -305,6 +305,9 @@ class PodPointClient:
         return user
 
     async def async_get_charge_override(self, pod: Pod) -> Union[None, ChargeOverride]:
+        if pod.is_pod_home and pod.ppid:
+            return await self.async_get_charger_charge_overrides(pod)
+
         await self.auth.async_update_access_token()
         
         response = await self.api_wrapper.get(
@@ -326,16 +329,25 @@ class PodPointClient:
         await self.auth.async_update_access_token()
 
         try:
-            response = await self.api_wrapper.delete(
-                url=self._url_from_path(
-                    path=f"{UNITS}/{path_segment(pod.unit_id)}{CHARGE_OVERRIDE}"),
-                params=self._generate_complete_params(params=None),
-                headers=auth_headers(access_token=self.auth.access_token)
-            )
-            return response.status == 204
-        except APIError as exception:
-            if _is_rejection(exception, 403) and pod.ppid:
+            if pod.is_pod_home and pod.ppid:
                 return await self._async_delete_charger_charge_overrides(pod)
+
+            try:
+                response = await self.api_wrapper.delete(
+                    url=self._url_from_path(
+                        path=f"{UNITS}/{path_segment(pod.unit_id)}{CHARGE_OVERRIDE}"),
+                    params=self._generate_complete_params(params=None),
+                    headers=auth_headers(access_token=self.auth.access_token)
+                )
+                return response.status == 204
+            except APIError as exception:
+                if _is_rejection(exception, 403) and pod.ppid:
+                    return await self._async_delete_charger_charge_overrides(pod)
+                raise
+        except APIError as exception:
+            # Nothing is active, so there is nothing to delete
+            if _is_rejection(exception, 404):
+                return True
             raise
 
     async def async_get_connectivity_status(self, pod:Pod) -> Optional[ConnectivityStatus]:
@@ -385,6 +397,13 @@ class PodPointClient:
             "requested_at": now.strftime(datetime_format_string),
             "ends_at": ends_at.strftime(datetime_format_string)
         }
+
+        if pod.is_pod_home and pod.ppid:
+            return await self._async_create_charger_charge_override(
+                pod=pod,
+                requested_at=now,
+                end_at=ends_at,
+            )
 
         try:
             response = await self.api_wrapper.put(
