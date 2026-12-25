@@ -1,7 +1,7 @@
 from podpointclient.helpers.session import Session
 from unittest.mock import patch
 from podpointclient.errors import APIError, ApiConnectionError
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from timeit import repeat
 from unittest.mock import AsyncMock, MagicMock
 from podpointclient.errors import ApiConnectionError, ApiServerError, AuthError, MfaError, MfaInvalidCode, MfaRequired, SessionError
@@ -90,7 +90,7 @@ async def test_update_access_token_when_not_set(aiohttp_client):
 
             assert result is True
             assert auth.access_token == "1234"
-            assert auth.access_token_expiry > datetime.now()
+            assert auth.access_token_expiry > datetime.now(timezone.utc)
 
 @pytest.mark.asyncio
 async def test_auth_with_session_error(aiohttp_client):
@@ -172,7 +172,7 @@ async def test_update_access_token_when_expired(aiohttp_client):
 
         async with aiohttp.ClientSession() as session:
             auth = expired_subject(session)
-            assert auth.access_token_expiry < datetime.now()
+            assert auth.access_token_expiry < datetime.now()  # naive, set by the test
 
             m.post(f'{GOOGLE_BASE_URL}{PASSWORD_VERIFY}', payload=auth_response)
             m.post(f'{API_BASE_URL}{SESSIONS}', payload=session_response)
@@ -180,7 +180,7 @@ async def test_update_access_token_when_expired(aiohttp_client):
             result2 = await auth.async_update_access_token()
             assert result2 is True
             assert auth.access_token == "1234"
-            assert auth.access_token_expiry > datetime.now()
+            assert auth.access_token_expiry > datetime.now(timezone.utc)
 
 async def test_update_access_token_when_token_valid():
     async with aiohttp.ClientSession() as session:

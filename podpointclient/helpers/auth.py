@@ -2,7 +2,7 @@
 
 import asyncio
 import logging
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Dict, NoReturn, Optional, Type, Union
 from urllib.parse import urlencode
 
@@ -21,6 +21,9 @@ from .api_wrapper import APIWrapper
 from .redact import debug_error_body, redact_body
 
 _LOGGER: logging.Logger = logging.getLogger(__package__)
+
+# Seconds before the real expiry at which an access token is replaced
+EXPIRY_MARGIN = 60
 
 class Auth():
     """Manages authentication lifecycle for a user"""
@@ -72,7 +75,8 @@ class Auth():
         return (
             self.access_token_set()
             and self.access_token_expiry is not None
-            and datetime.now() > self.access_token_expiry
+            # astimezone() treats a naive value, set by a caller, as local time
+            and datetime.now(timezone.utc) > self.access_token_expiry.astimezone(timezone.utc)
         )
 
     async def async_update_access_token(self) -> bool:
@@ -187,9 +191,10 @@ class Auth():
                 raise MfaRequired()
             access_token = json[id_token_response]
             refresh_token = json[refresh_token_response]
-            expiry = datetime.now() + timedelta(
-                seconds=int(json[expires_in_response]) - 10
-            )
+            lifetime = int(json[expires_in_response])
+            # No more than half the lifetime, so a new token is never already stale
+            margin = min(EXPIRY_MARGIN, max(lifetime, 0) // 2)
+            expiry = datetime.now(timezone.utc) + timedelta(seconds=lifetime - margin)
             self.access_token = access_token
             self.refresh_token = refresh_token
             self.access_token_expiry = expiry
