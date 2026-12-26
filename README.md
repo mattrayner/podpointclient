@@ -1,7 +1,9 @@
 # Pod Point Client
 
 > [!IMPORTANT]
-> **Two-factor authentication (2FA) is not supported by Pod Point for third parties.** Pod Point have made an active decision to prevent third parties from requesting SMS verification codes, so accounts with 2FA enabled cannot currently sign in with this library. Disable 2FA in the 'original' Pod Point app to use it.
+> **Two-factor authentication (2FA) is not supported by Pod Point for third parties.** Pod Point have made an active decision to prevent third parties from requesting SMS verification codes, so accounts with 2FA enabled cannot currently sign in with this library.
+>
+> To turn 2FA off, first set up your account and charger in the newer **Pod Home** app. Then go back to the original **Pod Point** app, and turn 2FA off there.
 
 [![GitHub Release][releases-shield]][releases]
 [![GitHub Activity][commits-shield]][commits]
@@ -175,7 +177,7 @@ If Pod Point reject the access token with a `401`, the client refreshes it and r
 Error | Meaning
 ---|---
 `AuthError`, `SessionError` | *The email, password or refresh token was rejected* - Ask the user to sign in again.
-`MfaRequired` | *The password was accepted and an SMS code is needed* - See two-step verification. A subclass of `AuthError`.
+`MfaRequired` | *The password was accepted and an SMS code is needed* - See [Two-step verification](#two-step-verification). A subclass of `AuthError`.
 `MfaInvalidCode` | *The SMS code was wrong* - Ask for the code again. A subclass of `MfaError`.
 `MfaError` | *The SMS challenge could not be started or completed, including when the verification service could not be reached. `async_start_mfa` also raises it, with the response's `status`, for rate limiting or server errors* - A subclass of `AuthError`.
 `ApiConnectionError` | *Pod Point could not be reached* - Retry later.

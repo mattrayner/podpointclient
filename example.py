@@ -182,7 +182,8 @@ async def main(email, password, args):
         try:
             return await run(client, args)
         except MfaRequired:
-            print("This account has two-factor authentication, which Pod Point do not allow here. Turn it off first.")
+            print("This account has two-factor authentication, which Pod Point do not allow here.")
+            print("Set up the Pod Home app, then turn it off in the original Pod Point app.")
         except (AuthError, SessionError):
             print("Pod Point did not accept that email address and password.")
         except ApiServerError as error:
