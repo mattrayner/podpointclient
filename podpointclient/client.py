@@ -384,7 +384,8 @@ class PodPointClient:
                     params=self._generate_complete_params(params=None)
                 )
                 response.release()
-                return response.status == 204
+                # Pod Home chargers reply to the same request with a 200
+                return response.status in (200, 204)
             except APIError as exception:
                 if _is_rejection(exception, 403) and pod.ppid:
                     return await self._async_delete_charger_charge_overrides(pod)
@@ -417,8 +418,6 @@ class PodPointClient:
         )
 
     async def async_set_charge_override(self, pod:Pod, hours:int=0, minutes:int=0, seconds:int=0) -> Optional[ChargeOverride]:
-        await self._signing_in(self.auth.async_update_access_token())
-
         valid_hours = (hours is not None and type(hours) is int and hours >= 0)
         valid_minutes = (minutes is not None and type(minutes) is int  and minutes >= 0)
         valid_seconds = (seconds is not None and type(seconds) is int  and seconds >= 0)
@@ -435,6 +434,8 @@ class PodPointClient:
 
         if valid is False:
             raise ChargeOverrideValidationError()
+
+        await self._signing_in(self.auth.async_update_access_token())
         
         now = datetime.now().astimezone()
         ends_at = now + timedelta(hours=hours, minutes=minutes, seconds=seconds)

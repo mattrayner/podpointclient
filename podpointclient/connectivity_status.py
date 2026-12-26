@@ -35,6 +35,11 @@ import json
 # 	"connectedComponents": ["evses"]
 # }
 
+def _dict(value: Any) -> Dict[str, Any]:
+    """An unreadable part must not lose the rest"""
+    return value if isinstance(value, dict) else {}
+
+
 class Evse:
     """Represents a Location within a charge from pod point"""
 
@@ -42,15 +47,17 @@ class Evse:
         self.id: Optional[int] = data.get('id', None)
         self.architecture: Optional[str] = data.get('architecture', None)
 
-        connectivity_state_data = data.get('connectivityState') or {}
+        connectivity_state_data = _dict(data.get('connectivityState'))
         self.connectivity_state = self.ConnectivityState(data=connectivity_state_data)
 
-        connectors_data = data.get('connectors') or []
+        connectors_data = data.get('connectors')
+        if not isinstance(connectors_data, list):
+            connectors_data = []
         self.connectors: List[Evse.Connector] = []
-        for connector in (item for item in connectors_data if item is not None):
+        for connector in (item for item in connectors_data if isinstance(item, dict)):
             self.connectors.append(self.Connector(data=connector))
 
-        energy_offer_status_data = data.get('energyOfferStatus') or {}
+        energy_offer_status_data = _dict(data.get('energyOfferStatus'))
         self.energy_offer_status = self.EnergyOfferStatus(data=energy_offer_status_data)
 
     @property
@@ -117,7 +124,8 @@ class Evse:
         """Represents a Location within a charge from pod point"""
 
         def __init__(self, data: Dict[str, Any]) -> None:
-            self.is_offering_energy: Optional[bool] = data.get('isOfferingEnergy', None)
+            offering = data.get('isOfferingEnergy', None)
+            self.is_offering_energy: Optional[bool] = offering if isinstance(offering, bool) else None
             self.reason: Optional[str] = data.get('reason', None)
             self.until: Optional[datetime] = lazy_convert_to_datetime(data.get('until', None))
             self.random_delay: Any = data.get('randomDelay', None)

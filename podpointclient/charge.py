@@ -28,7 +28,9 @@ class Charge:
         self.ends_at: Optional[datetime]   = lazy_convert_to_datetime(data.get('ends_at', None))
         self.energy_cost: Optional[int]    = data.get('energy_cost', None)
 
-        charging_duration_data = data.get('charging_duration') or {}
+        charging_duration_data = data.get('charging_duration')
+        if not isinstance(charging_duration_data, dict):
+            charging_duration_data = {}
         self.charging_duration = self.ChargingDuration(
             raw       = charging_duration_data.get('raw', None),
             formatted = charging_duration_data.get('formatted') or []
@@ -48,7 +50,10 @@ class Charge:
         self.location = self.Location(data=location_data)
 
         pod_data = data.get('pod') or {}
-        self.pod = self.Pod(id=pod_data.get('id', None))
+        pod_id = pod_data.get('id', None)
+        if pod_id is not None and type(pod_id) is not int:
+            raise TypeError("Charge pod id must be an int")
+        self.pod = self.Pod(id=pod_id)
 
         organisation_data = data.get('organisation') or {}
         self.organisation = self.Organisation(
@@ -73,11 +78,12 @@ class Charge:
             raw: Optional[int],
             formatted: Optional[List[Optional[Dict[str, Any]]]]
         ) -> None:
-            self.raw = raw
+            # Callers add these up
+            self.raw = raw if type(raw) is int and raw >= 0 else None
             self.formatted = []
 
-            if formatted is not None and len(formatted) > 0:
-                for formatted_data in (item for item in formatted if item is not None):
+            if isinstance(formatted, list):
+                for formatted_data in (item for item in formatted if isinstance(item, dict)):
                     self.formatted.append(
                         ChargeDurationFormat(
                             value = formatted_data.get("value", None),
