@@ -1,5 +1,9 @@
 # Pod Point Client Changelog
 
+## 2.3.0
+
+* `async_get_smart_charging` returns the smart charging status along with the vehicles linked to a Pod Home charger, and their battery levels and charge limits
+
 ## 2.2.2
 
 * A client can be created outside a running event loop. Its HTTP session is created on first use, unless one is passed in

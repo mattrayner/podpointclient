@@ -44,6 +44,7 @@ Method | Description
 `async_set_charge_mode_smart(pod=_Pod_)` | *Set a pod to smart charge mode* - Returns a boolean.
 `Pod.charge_mode` (property) | *The current charge mode for a pod* - A `ChargeMode`, or `None` if it cannot be determined. `SCHEDULED` is only used for Pod Home chargers.
 `async_get_smart_charging_status(pod=_Pod_)` | *Get whether Pod Home smart charging is on* - Returns `'ACTIVE'`, `'INACTIVE'`, or `None` if the charger does not support it.
+`async_get_smart_charging(pod=_Pod_)` | *Get the smart charging status and the vehicles linked to the charger* - One request, as is just getting the status. Returns a `SmartCharging`, whose `primary_vehicle` has the `battery_level` and `charge_limit` last reported by its manufacturer, at `last_updated`. `None` if the charger does not support smart charging. This is personal data.
 `async_set_smart_charging(pod=_Pod_, enabled=_bool_)` | *Turn Pod Home smart charging on or off* - Returns a boolean.
 `async_get_charger_charge_overrides(pod=_Pod_)` | *Get the current override for a Pod Home charger* - Returns a `ChargeOverride` object, or `None` if there is no override.
 `async_get_manual_schedules(pod=_Pod_)` | *Get the schedules of a Pod Home charger* - Returns a list of `Schedule` objects.

@@ -42,6 +42,7 @@ from .charge_mode import ChargeMode as ChargeMode  # pylint: disable=unused-impo
 from .charge_override import ChargeOverride
 from .connectivity_status import ConnectivityStatus
 from .schedule import Schedule, ScheduleStatus
+from .smart_charging import SmartCharging
 from .user import User
 from .errors import (
     APIError, ApiConnectionError, AuthError, ChargeOverrideValidationError, SessionError,
@@ -736,6 +737,12 @@ class PodPointClient:
 
     async def async_get_smart_charging_status(self, pod: Pod) -> Optional[str]:
         """Return Pod Home delegated smart-charging status ('ACTIVE' / 'INACTIVE'), or None if unsupported."""
+        smart_charging = await self.async_get_smart_charging(pod)
+        return smart_charging.status if smart_charging is not None else None
+
+    async def async_get_smart_charging(self, pod: Pod) -> Optional[SmartCharging]:
+        """Return the smart charging status of a Pod Home charger and the vehicles linked to
+        it, or None if unsupported. This is one request, as is just getting the status."""
         if not pod.ppid:
             return None
 
@@ -753,9 +760,7 @@ class PodPointClient:
                 return None
             raise
 
-        data = await self._handle_json_response(response=response)
-        status = data.get("status") if isinstance(data, dict) else None
-        return status if isinstance(status, str) else None
+        return SmartCharging(await self._handle_json_response(response=response))
 
     async def async_set_smart_charging(self, pod: Pod, enabled: bool) -> bool:
         """Enable or disable Pod Home delegated smart charging."""
