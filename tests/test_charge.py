@@ -3,7 +3,8 @@ from podpointclient.charge import Charge, ChargeDurationFormat
 from datetime import datetime, timezone
 
 def test_charge():
-    charges_data = json.load(open('./tests/fixtures/complete_charges.json')).get('charges', [])
+    with open('./tests/fixtures/complete_charges.json') as f:
+        charges_data = json.load(f).get('charges', [])
     ongoing_charge_data = charges_data[0]
     completed_charge_data = charges_data[1]
 

@@ -2,7 +2,6 @@ from podpointclient.helpers.session import Session
 from unittest.mock import patch
 from podpointclient.errors import APIError, ApiConnectionError
 from datetime import datetime, timedelta, timezone
-from timeit import repeat
 from unittest.mock import AsyncMock, MagicMock
 from podpointclient.errors import ApiConnectionError, ApiServerError, ApiTimeoutError, AuthError, MfaError, MfaInvalidCode, MfaRequired, SessionError
 from podpointclient.helpers.auth import Auth
@@ -11,7 +10,7 @@ import asyncio
 from aioresponses import aioresponses
 import logging
 
-from podpointclient.endpoints import GOOGLE_BASE_URL, PASSWORD_VERIFY, API_BASE_URL, API_VERSION, AUTH, SESSIONS, GOOGLE_TOKEN_BASE_URL, TOKEN, MFA_FINALIZE, MFA_START
+from podpointclient.endpoints import GOOGLE_BASE_URL, PASSWORD_VERIFY, API_BASE_URL, SESSIONS, GOOGLE_TOKEN_BASE_URL, TOKEN, MFA_FINALIZE, MFA_START
 
 import pytest
 
@@ -976,3 +975,29 @@ async def test_mfa_invalid_timeout_fails_without_a_request(timeout):
         await auth.async_complete_mfa("123456")
 
     session.post.assert_not_called()
+
+
+@pytest.mark.parametrize("bad_refresh", [None, "", 123, []])
+async def test_mfa_complete_rejects_non_string_or_empty_refresh_token(bad_refresh):
+    with aioresponses() as mock:
+        mock.post(MFA_FINALIZE, payload={"refreshToken": bad_refresh})
+        async with aiohttp.ClientSession() as session:
+            auth = Auth(EMAIL, PASSWORD, session)
+            auth._mfa_pending_credential = "pending"
+            auth._mfa_enrollment_id = "sms-factor"
+            auth._mfa_session_info = "sms"
+            with pytest.raises(MfaError, match="Missing refresh token"):
+                await auth.async_complete_mfa("123456")
+
+
+def test_report_refresh_token_callback_error_does_not_log_secret(caplog):
+    def fail(token):
+        raise RuntimeError(f"failed saving {token}")
+
+    auth = Auth(EMAIL, PASSWORD, on_refresh_token=fail)
+    auth.refresh_token = "super-secret-refresh-token"
+    with caplog.at_level(logging.ERROR):
+        auth._report_refresh_token()
+
+    assert "on_refresh_token callback failed (RuntimeError)" in caplog.text
+    assert "super-secret-refresh-token" not in caplog.text

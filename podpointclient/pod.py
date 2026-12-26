@@ -110,11 +110,10 @@ class Firmware:
         update_status_data = data.get('updateStatus') or data.get('update_status')
         if update_status_data:
             # False is a real value, so this cannot fall back with `or`
-            self.update_status = FirmwareStatus(
-                is_update_available=update_status_data.get(
-                    'isUpdateAvailable', update_status_data.get('is_update_available')
-                )
-            )
+            is_update_available = update_status_data.get('isUpdateAvailable')
+            if is_update_available is None:
+                is_update_available = update_status_data.get('is_update_available')
+            self.update_status = FirmwareStatus(is_update_available=is_update_available)
 
     @property
     def firmware_version(self) -> Optional[str]:

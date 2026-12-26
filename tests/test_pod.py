@@ -14,8 +14,8 @@ from podpointclient.schedule import Schedule, ScheduleStatus
 
 
 def load_fixture(name: str) -> JsonPayload:
-    f = open(f'./tests/fixtures/{name}.json')
-    return json.load(f)
+    with open(f'./tests/fixtures/{name}.json') as f:
+        return json.load(f)
 
 
 def complete_pod_fixture():

@@ -1,10 +1,9 @@
 """PodPoint Basic API Client."""
 import asyncio
+from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime, timedelta
 import logging
-from typing import (
-    Any, Awaitable, Callable, Dict, FrozenSet, List, Optional, Set, Tuple, TypeVar, Union
-)
-from datetime import datetime, timedelta, timezone
+from typing import Any, TypeVar
 
 import aiohttp
 
@@ -32,7 +31,7 @@ from .helpers.functions import (
     auth_headers,
     path_segment,
 )
-from .helpers.api_wrapper import APIWrapper
+from .helpers.api_wrapper import APIWrapper, TIMEOUT
 from .helpers.redact import redact, redact_body, redact_text
 from .factories import PodFactory, ScheduleFactory, ChargeFactory, FirmwareFactory, UserFactory, ChargeOverrideFactory, ConnectivityStatusFactory
 from .pod import Pod, Firmware
@@ -49,13 +48,11 @@ from .errors import (
     SignInError
 )
 
-TIMEOUT = 10
 # Far more pages than an account has, so a wrong page_count cannot loop for ever
 MAX_PAGES = 1000
 
 _LOGGER: logging.Logger = logging.getLogger(__name__)
 
-HEADERS = {"Content-type": "application/json; charset=UTF-8"}
 DEFAULT_POD_INCLUDES = ["statuses", "price", "model",
                     "unit_connectors", "charge_schedules", "charge_override"]
 DEFAULT_USER_INCLUDES = ["account", "vehicle", "vehicle.make", "unit.pod.unit_connectors", "unit.pod.statuses", "unit.pod.model", "unit.pod.charge_schedules", "unit.pod.charge_override"]
@@ -74,9 +71,9 @@ _Result = TypeVar("_Result")
 _Item = TypeVar("_Item", Pod, Charge)
 # The objects on a page, how many entries it held (None if it had no list), the
 # total number of pages if the response said, and whether any entry was skipped
-_Page = Tuple[List[_Item], Optional[int], Optional[int], bool]
+_Page = tuple[list[_Item], int | None, int | None, bool]
 
-def _page(items: List[_Item], response: Optional[Dict[str, Any]], key: str) -> "_Page[_Item]":
+def _page(items: list[_Item], response: dict[str, Any] | None, key: str) -> _Page[_Item]:
     """Describe a page of results, for reading every page"""
     response = response or {}
     raw_items = response.get(key)
@@ -99,19 +96,19 @@ class PodPointClient:
         self,
         username: str,
         password: str,
-        session: Optional[aiohttp.ClientSession] = None,
+        session: aiohttp.ClientSession | None = None,
         include_timestamp: bool = False,
-        http_debug: Optional[bool] = None,
-        refresh_token: Optional[str] = None,
-        on_refresh_token: Optional[Callable[[str], None]] = None,
-        timeout: Optional[float] = TIMEOUT,
+        http_debug: bool | None = None,
+        refresh_token: str | None = None,
+        on_refresh_token: Callable[[str], None] | None = None,
+        timeout: float | None = TIMEOUT,
     ) -> None:
         """Pod Point API Client."""
         self.email = username
         self.password = password
         # Only close a session we created, never one the caller passed in
         self._owns_session = session is None
-        self._session: Optional[aiohttp.ClientSession] = session
+        self._session: aiohttp.ClientSession | None = session
         self._http_debug = http_debug if http_debug is not None else False
         self.auth = Auth(
             email=self.email,
@@ -140,6 +137,9 @@ class PodPointClient:
         """Close the HTTP session, if this client created it"""
         if self._owns_session and self._session is not None:
             await self._session.close()
+            self._session = None
+            self.auth.set_session(None)
+            self.api_wrapper.set_session(None)
 
     async def __aenter__(self) -> "PodPointClient":
         await self._async_ensure_session()
@@ -166,9 +166,9 @@ class PodPointClient:
 
     async def async_get_all_pods(
         self,
-        perpage: Union[str, int] = 5,
-        includes: Union[List[str], None] = None
-    ) -> List[Pod]:
+        perpage: str | int = 5,
+        includes: list[str] | None = None
+    ) -> list[Pod]:
         """Get all pods from the API"""
         return await self._async_get_all(
             lambda page: self._async_get_pods_page(perpage=perpage, page=page, includes=includes),
@@ -177,27 +177,27 @@ class PodPointClient:
 
     async def async_get_pods(
         self,
-        perpage: Union[str, int] = 5,
-        page: Union[str, int] = 1,
-        includes: Union[List[str], None] = None
-    ) -> List[Pod]:
+        perpage: str | int = 5,
+        page: str | int = 1,
+        includes: list[str] | None = None
+    ) -> list[Pod]:
         """Get pods from the API"""
         pods, _, _, _ = await self._async_get_pods_page(perpage=perpage, page=page, includes=includes)
         return pods
 
     async def _async_get_pods_page(
         self,
-        perpage: Union[str, int],
-        page: Union[str, int],
-        includes: Union[List[str], None]
-    ) -> "_Page[Pod]":
+        perpage: str | int,
+        page: str | int,
+        includes: list[str] | None
+    ) -> _Page[Pod]:
         """Get one page of pods, along with its pagination details"""
         await self._signing_in(self.auth.async_update_access_token())
 
         if includes is None:
             includes = DEFAULT_POD_INCLUDES
 
-        params: Dict[str, Any] = {"perpage": perpage, "page": page}
+        params: dict[str, Any] = {"perpage": perpage, "page": page}
         if len(includes) > 0:
             params["include"] = ",".join(includes)
 
@@ -213,7 +213,7 @@ class PodPointClient:
 
         return _page(pods, json, "pods")
 
-    async def async_get_pod(self, pod_id: int) -> Optional[Pod]:
+    async def async_get_pod(self, pod_id: int) -> Pod | None:
         """Get specific pod from the API"""
         pods = await self.async_get_all_pods()
         return next((pod for pod in pods if pod.id == pod_id), None)
@@ -237,15 +237,23 @@ class PodPointClient:
             body=self._schedule_data(enabled=enabled, pod=pod)
         )
 
-        #  Quick exit if the response code is 201
+        #  Quick exit if the response code is 201
         if response.status == 201:
-            response.release()
+            if hasattr(response, "release"):
+                response.release()
             return True
 
+        closed = False
         try:
             text = redact_body(await response.text(errors="replace"))
         except (aiohttp.ClientError, asyncio.TimeoutError) as exception:
+            closed = True
+            if hasattr(response, "close"):
+                response.close()
             text = f"(unreadable body: {redact_text(repr(exception))})"
+        finally:
+            if not closed and hasattr(response, "release"):
+                response.release()
         _LOGGER.warning(
             "Expected to recieve 201 status code when creating schedules. Got (%s) - %s",
             response.status,
@@ -255,8 +263,8 @@ class PodPointClient:
 
     async def async_get_all_charges(
         self,
-        perpage: Union[str, int] = 50
-    ) -> List[Charge]:
+        perpage: str | int = 50
+    ) -> list[Charge]:
         """Get all charges from the API"""
         return await self._async_get_all(
             lambda page: self._async_get_charges_page(perpage=perpage, page=page),
@@ -265,9 +273,9 @@ class PodPointClient:
 
     async def async_get_charges(
         self,
-        perpage: Union[str, int] = 5,
-        page: Union[str, int] = 1
-    ) -> List[Charge]:
+        perpage: str | int = 5,
+        page: str | int = 1
+    ) -> list[Charge]:
         """Get charges from the API."""
         charges, _, _, skipped = await self._async_get_charges_page(perpage=perpage, page=page)
         if skipped and not charges:
@@ -276,9 +284,9 @@ class PodPointClient:
 
     async def _async_get_charges_page(
         self,
-        perpage: Union[str, int],
-        page: Union[str, int]
-    ) -> "_Page[Charge]":
+        perpage: str | int,
+        page: str | int
+    ) -> _Page[Charge]:
         """Get one page of charges, along with its pagination details"""
         await self._signing_in(self.auth.async_update_access_token())
 
@@ -298,7 +306,7 @@ class PodPointClient:
 
         return _page(charges, json, "charges")
 
-    async def async_get_firmware(self, pod: Pod) -> List[Firmware]:
+    async def async_get_firmware(self, pod: Pod) -> list[Firmware]:
         """Get firmware information for a given unit."""
         await self._signing_in(self.auth.async_update_access_token())
         
@@ -317,14 +325,14 @@ class PodPointClient:
 
         return firmwares
 
-    async def async_get_user(self, includes: Union[List[str], None] = None) -> Optional[User]:
+    async def async_get_user(self, includes: list[str] | None = None) -> User | None:
         """Get user from the API"""
         await self._signing_in(self.auth.async_update_access_token())
 
         if includes is None:
             includes = DEFAULT_USER_INCLUDES
 
-        params: Dict[str, Any] = {}
+        params: dict[str, Any] = {}
         if len(includes) > 0:
             params["include"] = ",".join(includes)
 
@@ -340,7 +348,7 @@ class PodPointClient:
 
         return user
 
-    async def async_get_charge_override(self, pod: Pod) -> Union[None, ChargeOverride]:
+    async def async_get_charge_override(self, pod: Pod) -> ChargeOverride | None:
         if pod.is_pod_home and pod.ppid:
             return await self.async_get_charger_charge_overrides(pod)
 
@@ -361,6 +369,8 @@ class PodPointClient:
 
         # If there is no charge mode (smart mode), return None
         if response.status == 204:
+            if hasattr(response, "release"):
+                response.release()
             return None
 
         json = await self._handle_json_response(response=response)
@@ -396,7 +406,7 @@ class PodPointClient:
                 return True
             raise
 
-    async def async_get_connectivity_status(self, pod:Pod) -> Optional[ConnectivityStatus]:
+    async def async_get_connectivity_status(self, pod: Pod) -> ConnectivityStatus | None:
         if not pod.ppid:
             return None
 
@@ -417,7 +427,7 @@ class PodPointClient:
             connectivity_status_response=json, status=response.status
         )
 
-    async def async_set_charge_override(self, pod:Pod, hours:int=0, minutes:int=0, seconds:int=0) -> Optional[ChargeOverride]:
+    async def async_set_charge_override(self, pod: Pod, hours: int = 0, minutes: int = 0, seconds: int = 0) -> ChargeOverride | None:
         valid_hours = (hours is not None and type(hours) is int and hours >= 0)
         valid_minutes = (minutes is not None and type(minutes) is int  and minutes >= 0)
         valid_seconds = (seconds is not None and type(seconds) is int  and seconds >= 0)
@@ -551,25 +561,25 @@ class PodPointClient:
     @staticmethod
     def _utc_iso(value: datetime) -> str:
         """Format an aware datetime as UTC ISO 8601 with trailing Z."""
-        return value.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        return value.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
     @staticmethod
     def _parse_charger_charge_override(
         payload: Any,
         pod: Pod,
-    ) -> Optional[ChargeOverride]:
+    ) -> ChargeOverride | None:
         """Extract the active ChargeOverride from a Pod Home charger-overrides payload."""
         if isinstance(payload, dict) and isinstance(payload.get("data"), (dict, list)):
             payload = payload["data"]
         entries = payload if isinstance(payload, list) else [payload]
 
-        overrides: List[ChargeOverride] = []
+        overrides: list[ChargeOverride] = []
         for item in entries:
             if not isinstance(item, dict) or item.get("deletedAt") or item.get("deleted_at"):
                 continue
 
             raw_station = item.get("chargingStation")
-            station: Dict[str, Any] = raw_station if isinstance(raw_station, dict) else {}
+            station: dict[str, Any] = raw_station if isinstance(raw_station, dict) else {}
             override = ChargeOverride(data={
                 "ppid": station.get("ppid") or item.get("ppid") or pod.ppid,
                 "requested_at": item.get("requestedAt") or item.get("requested_at"),
@@ -596,7 +606,7 @@ class PodPointClient:
     async def async_get_charger_charge_overrides(
         self,
         pod: Pod,
-    ) -> Optional[ChargeOverride]:
+    ) -> ChargeOverride | None:
         """Return the active charger-centric override for a Pod Home charger, or None."""
         if not pod.ppid:
             return None
@@ -616,12 +626,14 @@ class PodPointClient:
             raise
 
         if response.status == 204:
+            if hasattr(response, "release"):
+                response.release()
             return None
 
         payload = await self._handle_json_value(response=response)
         return self._parse_charger_charge_override(payload, pod)
 
-    async def async_get_manual_schedules(self, pod: Pod) -> List[Schedule]:
+    async def async_get_manual_schedules(self, pod: Pod) -> list[Schedule]:
         """Return Pod Home manual schedules for a charger, or [] if unsupported."""
         if not pod.ppid:
             return []
@@ -641,6 +653,8 @@ class PodPointClient:
             raise
 
         if response.status == 204:
+            if hasattr(response, "release"):
+                response.release()
             return []
 
         payload = await self._handle_json_value(response=response)
@@ -648,21 +662,35 @@ class PodPointClient:
         if not isinstance(raw_items, list):
             return []
 
-        schedules: List[Schedule] = []
+        schedules: list[Schedule] = []
         for entry in raw_items:
             if not isinstance(entry, dict):
                 continue
             raw_status = entry.get("status")
-            status_dict: Dict[str, Any] = raw_status if isinstance(raw_status, dict) else {}
-            is_active = status_dict.get("isActive", status_dict.get("is_active", False))
+            status_dict: dict[str, Any] = raw_status if isinstance(raw_status, dict) else {}
+            is_active = status_dict.get("isActive")
+            if is_active is None:
+                is_active = status_dict.get("is_active")
+            start_day = entry.get("startDay")
+            if start_day is None:
+                start_day = entry.get("start_day")
+            start_time = entry.get("startTime")
+            if start_time is None:
+                start_time = entry.get("start_time")
+            end_day = entry.get("endDay")
+            if end_day is None:
+                end_day = entry.get("end_day")
+            end_time = entry.get("endTime")
+            if end_time is None:
+                end_time = entry.get("end_time")
             schedules.append(
                 Schedule(
                     uid=entry.get("uid"),
-                    start_day=entry.get("startDay", entry.get("start_day")),
-                    start_time=entry.get("startTime", entry.get("start_time")),
-                    end_day=entry.get("endDay", entry.get("end_day")),
-                    end_time=entry.get("endTime", entry.get("end_time")),
-                    status=ScheduleStatus(is_active=bool(is_active)),
+                    start_day=start_day,
+                    start_time=start_time,
+                    end_day=end_day,
+                    end_time=end_time,
+                    status=ScheduleStatus(is_active=is_active is True),
                 )
             )
         return schedules
@@ -696,10 +724,10 @@ class PodPointClient:
         self,
         pod: Pod,
         requested_at: datetime,
-        end_at: Optional[datetime] = None,
-    ) -> Optional[ChargeOverride]:
+        end_at: datetime | None = None,
+    ) -> ChargeOverride | None:
         """Create a timed or open-ended override via the Pod Home charger API."""
-        body: Dict[str, Any] = {"requestedAt": self._utc_iso(requested_at)}
+        body: dict[str, Any] = {"requestedAt": self._utc_iso(requested_at)}
         if end_at is not None:
             body["endAt"] = self._utc_iso(end_at)
 
@@ -736,12 +764,12 @@ class PodPointClient:
         response.release()
         return response.status in (200, 204)
 
-    async def async_get_smart_charging_status(self, pod: Pod) -> Optional[str]:
+    async def async_get_smart_charging_status(self, pod: Pod) -> str | None:
         """Return Pod Home delegated smart-charging status ('ACTIVE' / 'INACTIVE'), or None if unsupported."""
         smart_charging = await self.async_get_smart_charging(pod)
         return smart_charging.status if smart_charging is not None else None
 
-    async def async_get_smart_charging(self, pod: Pod) -> Optional[SmartCharging]:
+    async def async_get_smart_charging(self, pod: Pod) -> SmartCharging | None:
         """Return the smart charging status of a Pod Home charger and the vehicles linked to
         it, or None if unsupported. This is one request, as is just getting the status."""
         if not pod.ppid:
@@ -802,8 +830,8 @@ class PodPointClient:
     async def _async_set_charge_mode(
         self,
         pod: Pod,
-        body: Dict[str, Any]
-    ) -> Optional[ChargeOverride]:
+        body: dict[str, Any]
+    ) -> ChargeOverride | None:
         """Given a body object, set the charge mode for a user's pod"""
         response = await self._request(
             "put",
@@ -821,7 +849,7 @@ class PodPointClient:
 
 
     @staticmethod
-    def _coerce_day(value: Any) -> Optional[int]:
+    def _coerce_day(value: Any) -> int | None:
         """Coerce a schedule day number to an int in 1..7, or None if invalid."""
         if isinstance(value, bool) or value is None:
             return None
@@ -835,9 +863,9 @@ class PodPointClient:
             return None
         return day if 1 <= day <= 7 else None
 
-    def _schedule_data(self, enabled: bool, pod: Optional[Pod] = None) -> Dict[str, Any]:
+    def _schedule_data(self, enabled: bool, pod: Pod | None = None) -> dict[str, Any]:
         """Generate a new schedule body with all the enable attributes set to the `enabled` value"""
-        schedules: List[Schedule]
+        schedules: list[Schedule]
         current_week = self._weekly_schedules(pod)
         if current_week:
             schedules = []
@@ -854,7 +882,7 @@ class PodPointClient:
                     )
                 )
         else:
-            times: Dict[str, str] = {}
+            times: dict[str, str] = {}
             day_offset = 0
             if pod and pod.charge_schedules:
                 current = pod.charge_schedules[0]
@@ -871,15 +899,15 @@ class PodPointClient:
                 # The factory numbers the schedules from 1, as start_day
                 schedule.end_day = (day - 1 + day_offset) % 7 + 1
 
-        d_list = list(map(lambda schedule: schedule.dict, schedules))
+        d_list = [schedule.dict for schedule in schedules]
 
         return {"data": d_list}
 
     @classmethod
-    def _weekly_schedules(cls, pod: Optional[Pod]) -> List[Schedule]:
+    def _weekly_schedules(cls, pod: Pod | None) -> list[Schedule]:
         """The pod's schedules in day order, if there is a complete one for each day"""
         schedules = pod.charge_schedules if pod else []
-        by_day: Dict[int, Schedule] = {}
+        by_day: dict[int, Schedule] = {}
         for schedule in schedules:
             if not (schedule.start_time and schedule.end_time):
                 continue
@@ -893,14 +921,14 @@ class PodPointClient:
 
     async def _async_get_all(
         self,
-        fetch: Callable[[int], Awaitable["_Page[_Item]"]],
-        page_size: Optional[int]
-    ) -> List[_Item]:
+        fetch: Callable[[int], Awaitable[_Page[_Item]]],
+        page_size: int | None
+    ) -> list[_Item]:
         """Read every page, dropping repeated ids. Any error is raised, so that a
         partial list is never returned."""
-        items: List[_Item] = []
-        seen: Set[int] = set()
-        pages_seen: Set[FrozenSet[int]] = set()
+        items: list[_Item] = []
+        seen: set[int] = set()
+        pages_seen: set[frozenset[int]] = set()
         page = 1
         any_skipped = False
 
@@ -950,22 +978,27 @@ class PodPointClient:
 
         return items
 
-    def _page_size(self, perpage: Union[str, int]) -> Union[int, None]:
+    def _page_size(self, perpage: str | int) -> int | None:
         """The number of results a full page holds, None if there is only one page"""
         if perpage == "all":
             return None
-
-        return int(perpage)
+        if isinstance(perpage, bool):
+            raise ValueError("perpage must be a positive integer or 'all'")
+        size = int(perpage)
+        if size <= 0:
+            raise ValueError("perpage must be a positive integer or 'all'")
+        return size
 
     async def _request(self, method: str, **kwargs: Any) -> aiohttp.ClientResponse:
         """Make an authenticated request, replacing a rejected access token once"""
         await self._async_ensure_session()
         await self._signing_in(self.auth.async_update_access_token())
         token = self.auth.access_token
-        send: Callable[..., Awaitable[aiohttp.ClientResponse]] = getattr(self.api_wrapper, method)
 
         try:
-            return await send(headers=auth_headers(access_token=token), **kwargs)
+            return await self.api_wrapper.request(
+                method, headers=auth_headers(access_token=token), **kwargs
+            )
         except APIError as exception:
             # Writes are safe to repeat, as a 401 was not acted on
             if exception.status != 401 or isinstance(exception, ApiConnectionError):
@@ -973,8 +1006,8 @@ class PodPointClient:
             if not await self._signing_in(self.auth.async_replace_rejected_token(token)):
                 raise
 
-        return await send(
-            headers=auth_headers(access_token=self.auth.access_token), **kwargs
+        return await self.api_wrapper.request(
+            method, headers=auth_headers(access_token=self.auth.access_token), **kwargs
         )
 
     @staticmethod
@@ -995,8 +1028,8 @@ class PodPointClient:
 
     def _generate_complete_params(
         self,
-        params: Union[None, Dict[str, Any]]
-    ) -> Optional[Dict[str, Any]]:
+        params: dict[str, Any] | None
+    ) -> dict[str, Any] | None:
         """Given a params object, add optional params if required"""
         if not self.include_timestamp:
             return params
@@ -1010,7 +1043,7 @@ class PodPointClient:
     async def _handle_json_response(
         self,
         response: aiohttp.ClientResponse
-    ) -> Optional[Dict[str, Any]]:
+    ) -> dict[str, Any] | None:
         """Given a Coroutine (assuming a response from ApiWrapper), await calling
         json() and if needed, debug log the response"""
         json = await async_read_json(response)

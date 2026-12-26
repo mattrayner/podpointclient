@@ -38,9 +38,17 @@ def test_primary_vehicle(links, level):
     [link(False), link(False)], [link(True), link(True)], [], None, "x", {}, [None, 1],
     # Which is primary cannot be read
     [link(False), None],
+    [link(True), None],
+    [link(True), {"isPrimary": "yes", "vehicle": {"id": "b"}}],
 ])
 def test_no_clear_primary_vehicle(links):
     assert SmartCharging({"vehicleLinks": links}).primary_vehicle is None
+
+
+def test_whitespace_vehicle_id_is_rejected():
+    vehicle = SmartCharging({"vehicleLinks": [{"isPrimary": True, "vehicle": {"id": "   "}}]}).primary_vehicle
+    assert vehicle is not None
+    assert vehicle.id is None
 
 
 @pytest.mark.parametrize("value", [None, True, "80", -1, 101, float("nan"), [], {}])

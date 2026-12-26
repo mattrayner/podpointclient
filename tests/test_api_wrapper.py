@@ -1,7 +1,6 @@
 import asyncio
 from contextlib import asynccontextmanager
 from unittest.mock import AsyncMock
-from urllib import response
 import aiohttp
 from podpointclient.errors import APIError, ApiConnectionError, ApiServerError, ApiTimeoutError, AuthError, SessionError
 from podpointclient.helpers.api_wrapper import APIWrapper

@@ -156,3 +156,12 @@ def test_connector_to_json(connectivity_state_data):
     connector = ConnectivityStatus(connectivity_state_data).evses[0].connectors[0]
 
     assert json.loads(connector.to_json()) == connector.dict
+
+
+def test_non_list_connected_components_and_non_bool_do_not_cache():
+    cs = ConnectivityStatus({
+        "connectedComponents": "evses",
+        "evses": [{"energyOfferStatus": {"doNotCache": "true"}}],
+    })
+    assert cs.connected_components == []
+    assert cs.evses[0].energy_offer_status.do_not_cache is None

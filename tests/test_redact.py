@@ -391,3 +391,42 @@ def test_partly_encoded_url_and_encoded_userinfo():
         f"to=https%3A%2F%2F{REDACTED}%40squid%3A3128%2Fx"
     )
     assert redact_text("(key%3Dabc) next") == f"(key%3D{REDACTED}) next"
+
+
+@pytest.mark.parametrize("text,forbidden", [
+    ("a@example%2Ecom", "a@example"),
+    ("a%40example%2Ecom", "example"),
+    ("to=a%2540example%2Ecom", "example"),
+    ("Authorization: Basic dXNlcjpwYXNz", "dXNlcjpwYXNz"),
+    ("x-api-key: secret-key-1", "secret-key-1"),
+    ("x-goog-api-key: AIzaSecretKey", "AIzaSecretKey"),
+    ("https%3A%2F%2Fa.com%3FoobCode%3Dsecret-oob%26b%3D2", "secret-oob"),
+    ("phone%3D07700900123%26vrm%3DAB12CDE%26my_secret%3Ds3cr3t", "07700900123"),
+    ("https://example.com/charges/99/sessions/88/pods/77", "/99/"),
+    ("https://example.com/addresses/12/accounts/34", "/12/"),
+    ("https://example.com/charge-overrides/55/manual-schedules/66/vehicle-links/77", "/55/"),
+    ("PSL-123456 PSA-987-AB12", "PSA-987"),
+    ("eyJhbGci%2D1.eyJzdWIi%5F2.c2lnbmF0dXJl%3D", "c2lnbmF0dXJl"),
+    ("eyJhbGci-1.eyJzdWIi_2.c2lnbmF0dXJl=", "c2lnbmF0dXJl"),
+])
+def test_redact_text_bypasses(text, forbidden):
+    result = redact_text(text)
+    assert forbidden not in result
+    assert REDACTED in result
+
+
+def test_redact_new_sensitive_id_parents():
+    data = {
+        "overrides": {"id": 1},
+        "chargeOverrides": {"id": 2},
+        "billingEvent": {"id": 3},
+        "organisation": {"id": 4},
+        "delegatedControls": {"id": 5},
+    }
+    assert redact(data) == {
+        "overrides": {"id": REDACTED},
+        "chargeOverrides": {"id": REDACTED},
+        "billingEvent": {"id": REDACTED},
+        "organisation": {"id": REDACTED},
+        "delegatedControls": {"id": REDACTED},
+    }

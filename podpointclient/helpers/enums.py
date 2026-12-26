@@ -1,17 +1,12 @@
 """Enum helpers"""
-from enum import Enum
+from enum import StrEnum
 
 
-class StringEnum(str, Enum):
-    """An Enum whose members are strings, formatting as their value.
+class StringEnum(StrEnum):
+    """An Enum whose members are strings, formatting as their value."""
 
-    Stands in for enum.StrEnum, which needs Python 3.11."""
-
-    def __str__(self) -> str:
-        return str(self.value)
-
-    # Not a staticmethod, which Python 3.9 enums cannot call
-    def _generate_next_value_(  # type: ignore[override]  # pylint: disable=no-self-argument
+    @staticmethod
+    def _generate_next_value_(
         name: str, *_: object
     ) -> str:
         return name

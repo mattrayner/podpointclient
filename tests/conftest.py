@@ -15,10 +15,9 @@
 # See here for more info: https://docs.pytest.org/en/latest/fixture.html (note that
 # pytest includes fixtures OOB which you can use as defined on this page)
 import inspect
-from unittest.mock import Mock, patch
+from unittest.mock import Mock
 
 import aioresponses.core
-import pytest
 from aiohttp import ClientResponse
 
 

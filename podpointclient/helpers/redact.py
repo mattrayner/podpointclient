@@ -1,7 +1,7 @@
 """Remove personal data and secrets from anything which is logged or raised"""
 import json
 import re
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 REDACTED = "**REDACTED**"
 
@@ -28,8 +28,11 @@ SENSITIVE_SUFFIXES = ("token", "secret", "password", "cookie")
 
 # Objects whose own 'id' identifies the user, their session or their unit. The pod of a
 # charge has the id of its unit
-SENSITIVE_ID_PARENTS = {"users", "sessions", "unit", "pod", "vehicle", "vehicles",
-                        "vehiclelinks", "intents"}
+SENSITIVE_ID_PARENTS = {
+    "users", "sessions", "unit", "pod", "vehicle", "vehicles",
+    "vehiclelinks", "intents", "overrides", "chargeoverrides",
+    "billingevent", "organisation", "delegatedcontrols",
+}
 
 # Wrapper keys which pass their parent context down to children
 TRANSPARENT_PARENTS = {"data"}
@@ -61,9 +64,9 @@ TEXT_PATTERNS = [
     (
         re.compile(
             r"((?:refresh_token|refreshToken|access_token|accessToken|id_token|idToken"
-            r"|client_secret|password|key|mfaPendingCredential|mfaEnrollmentId"
-            r"|sessionInfo|sessionId|session_id|token"
-            r"|(?:\b|(?<=%3F)|(?<=%26))code)=)[^&\s'\"]+",
+            r"|password|key|mfaPendingCredential|mfaEnrollmentId"
+            r"|sessionInfo|sessionId|session_id|token|phone|mobile|oobCode|registration"
+            r"|(?:\b|(?<=%3F)|(?<=%26))(?:code|vin|vrm|sig|signature|\w*secret))=)[^&\s'\")]+",
             re.IGNORECASE,
         ),
         rf"\1{REDACTED}",
@@ -71,30 +74,42 @@ TEXT_PATTERNS = [
     # The same in an encoded URL, where %26 separates the values
     (
         re.compile(
-            r"((?:refresh_?token|access_?token|id_?token|client_secret|password|key"
+            r"((?:refresh_?token|access_?token|id_?token|password|key"
             r"|mfaPendingCredential|mfaEnrollmentId|sessionInfo|session_?id"
-            r"|token|(?:\b|(?<=%3F)|(?<=%26))code)%3D)(?:[^&\s'\")%]|%(?!26))+",
+            r"|token|phone|mobile|oobCode|registration"
+            r"|(?:\b|(?<=%3F)|(?<=%26))(?:code|vin|vrm|sig|signature|\w*secret))%3D)"
+            r"(?:[^&\s'\")%]|%(?!26))+",
             re.IGNORECASE,
         ),
         rf"\1{REDACTED}",
     ),
     # Cookie headers
     (re.compile(r"((?:Set-)?Cookie:[ \t]*)[^\r\n]+", re.IGNORECASE), rf"\1{REDACTED}"),
+    (re.compile(r"Bearer(?:\s|%20|\+)+[\w.~+/=%-]+", re.IGNORECASE), f"Bearer {REDACTED}"),
+    # Authorization and API key headers (after Bearer so standalone Bearer tokens stay recognisable)
+    (
+        re.compile(r"((?:Authorization|x-(?:goog-)?api-key):[ \t]*)[^\r\n]+", re.IGNORECASE),
+        rf"\1{REDACTED}",
+    ),
     # User, unit, and charger ids/PPIDs in URL paths (including %2F-encoded slashes)
     (
         re.compile(
-            r"((?:/|%2F)(?:users|units|chargers|vehicles|delegated-controls)(?:/|%2F))"
-            r"(?:[^/\s?'\"%]|%(?!2[fF]|3[fF]))+",
+            r"((?:/|%2F)(?:users|units|chargers|vehicles|delegated-controls"
+            r"|charges|sessions|pods|addresses|accounts|charge-overrides"
+            r"|manual-schedules|vehicle-links)(?:/|%2F))"
+            r"(?:[^/\s?'\")%]|%(?!2[fF]|3[fF]))+",
             re.IGNORECASE,
         ),
         rf"\1{REDACTED}",
     ),
     (
-        re.compile(r"(?<![\w.+%-])[\w.+%-]+(?:@|%40)[\w-]{1,63}(?:\.[\w-]{1,63}){1,8}"),
+        re.compile(
+            r"(?<![\w.+%-])[\w.+%-]+(?:@|%40|%2540)[\w-]{1,63}(?:(?:\.|%2E|%252E)[\w-]{1,63}){1,8}",
+            re.IGNORECASE,
+        ),
         REDACTED
     ),
-    (re.compile(r"Bearer(?:\s|%20|\+)+[\w.~+/=%-]+", re.IGNORECASE), f"Bearer {REDACTED}"),
-    (re.compile(r"PSL-\d+", re.IGNORECASE), REDACTED),
+    (re.compile(r"PS[A-Z]-\d+(?:-[A-Z0-9]+)*", re.IGNORECASE), REDACTED),
     # Each identifies an account, a vehicle, or something which belongs to them
     (re.compile(
         r"(?<![0-9a-f])[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}(?![0-9a-f])", re.IGNORECASE
@@ -103,14 +118,14 @@ TEXT_PATTERNS = [
 
 # Runs which may hold JSON web tokens, which can follow other characters, such
 # as 'id_' or '%3D'. Taking each run whole keeps this linear
-DOTTED_RUN = re.compile(r"(?:[\w.-]|%2E)+", re.IGNORECASE)
+DOTTED_RUN = re.compile(r"(?:[\w.=-]|%2[DE]|%5F|%3D)+", re.IGNORECASE)
 JWT_SPLIT = re.compile(r"(\.|%2E)", re.IGNORECASE)
 
 def _redact_jwts(match: "re.Match[str]") -> str:
     tokens = JWT_SPLIT.split(match[0])
     parts = tokens[0::2]
     seps = tokens[1::2]
-    result: List[str] = []
+    result: list[str] = []
     index = 0
     while index < len(parts):
         start = parts[index].find("eyJ")
@@ -126,7 +141,7 @@ def _redact_jwts(match: "re.Match[str]") -> str:
             result.append(seps[sep_index])
     return "".join(result)
 
-def redact(data: Any, parent: Optional[str] = None) -> Any:
+def redact(data: Any, parent: str | None = None) -> Any:
     """Return a redacted copy of decoded JSON, leaving the original untouched.
 
     This never raises, as it is used while logging."""
@@ -135,9 +150,9 @@ def redact(data: Any, parent: Optional[str] = None) -> Any:
     except Exception:  # pylint: disable=broad-except
         return REDACTED
 
-def _redact(data: Any, parent: Optional[str]) -> Any:
+def _redact(data: Any, parent: str | None) -> Any:
     if isinstance(data, dict):
-        result: Dict[Any, Any] = {}
+        result: dict[Any, Any] = {}
         for key, value in data.items():
             normalised = re.sub(r"[^a-z0-9]", "", str(key).lower())
             sensitive = (
@@ -197,7 +212,7 @@ def redact_body(body: str) -> str:
 
     return f"<non-JSON body omitted, {len(body)} characters>"
 
-def debug_error_body(body: str, content_type: Optional[str] = None) -> str:
+def debug_error_body(body: str, content_type: str | None = None) -> str:
     """An error body for debug logs, omitting non-JSON bodies."""
     redacted = redact_body(body)
     if not redacted.startswith("<non-JSON"):
