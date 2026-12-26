@@ -42,6 +42,7 @@ from .charge_mode import ChargeMode as ChargeMode  # pylint: disable=unused-impo
 from .charge_override import ChargeOverride
 from .connectivity_status import ConnectivityStatus
 from .schedule import Schedule, ScheduleStatus
+from .smart_charging import SmartCharging
 from .user import User
 from .errors import (
     APIError, ApiConnectionError, AuthError, ChargeOverrideValidationError, SessionError,
@@ -383,7 +384,8 @@ class PodPointClient:
                     params=self._generate_complete_params(params=None)
                 )
                 response.release()
-                return response.status == 204
+                # Pod Home chargers reply to the same request with a 200
+                return response.status in (200, 204)
             except APIError as exception:
                 if _is_rejection(exception, 403) and pod.ppid:
                     return await self._async_delete_charger_charge_overrides(pod)
@@ -416,8 +418,6 @@ class PodPointClient:
         )
 
     async def async_set_charge_override(self, pod:Pod, hours:int=0, minutes:int=0, seconds:int=0) -> Optional[ChargeOverride]:
-        await self._signing_in(self.auth.async_update_access_token())
-
         valid_hours = (hours is not None and type(hours) is int and hours >= 0)
         valid_minutes = (minutes is not None and type(minutes) is int  and minutes >= 0)
         valid_seconds = (seconds is not None and type(seconds) is int  and seconds >= 0)
@@ -434,6 +434,8 @@ class PodPointClient:
 
         if valid is False:
             raise ChargeOverrideValidationError()
+
+        await self._signing_in(self.auth.async_update_access_token())
         
         now = datetime.now().astimezone()
         ends_at = now + timedelta(hours=hours, minutes=minutes, seconds=seconds)
@@ -736,6 +738,12 @@ class PodPointClient:
 
     async def async_get_smart_charging_status(self, pod: Pod) -> Optional[str]:
         """Return Pod Home delegated smart-charging status ('ACTIVE' / 'INACTIVE'), or None if unsupported."""
+        smart_charging = await self.async_get_smart_charging(pod)
+        return smart_charging.status if smart_charging is not None else None
+
+    async def async_get_smart_charging(self, pod: Pod) -> Optional[SmartCharging]:
+        """Return the smart charging status of a Pod Home charger and the vehicles linked to
+        it, or None if unsupported. This is one request, as is just getting the status."""
         if not pod.ppid:
             return None
 
@@ -753,9 +761,11 @@ class PodPointClient:
                 return None
             raise
 
+        if response.status == 204:
+            response.release()
+            return None
         data = await self._handle_json_response(response=response)
-        status = data.get("status") if isinstance(data, dict) else None
-        return status if isinstance(status, str) else None
+        return SmartCharging(data) if data is not None else None
 
     async def async_set_smart_charging(self, pod: Pod, enabled: bool) -> bool:
         """Enable or disable Pod Home delegated smart charging."""

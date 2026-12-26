@@ -20,14 +20,16 @@ SENSITIVE_KEYS = {
     "userid", "unitid", "uid", "uuid", "localid", "ppid", "serialnumber",
     "registration", "registrationnumber", "vehicleregistration", "vin",
     "enodeuserid", "enodevehicleid", "vehicleregistrationplate",
-    "thirdpartymanagerproviderid",
+    "thirdpartymanagerproviderid", "vehicleid", "vehiclelinkid", "deviceid",
+    "interventions", "vehicleinformation", "registrationplate", "licenseplate", "licenceplate", "numberplate",
 }
 
 SENSITIVE_SUFFIXES = ("token", "secret", "password", "cookie")
 
 # Objects whose own 'id' identifies the user, their session or their unit. The pod of a
 # charge has the id of its unit
-SENSITIVE_ID_PARENTS = {"users", "sessions", "unit", "pod", "vehicle", "vehiclelinks", "intents"}
+SENSITIVE_ID_PARENTS = {"users", "sessions", "unit", "pod", "vehicle", "vehicles",
+                        "vehiclelinks", "intents"}
 
 # Wrapper keys which pass their parent context down to children
 TRANSPARENT_PARENTS = {"data"}
@@ -81,7 +83,7 @@ TEXT_PATTERNS = [
     # User, unit, and charger ids/PPIDs in URL paths (including %2F-encoded slashes)
     (
         re.compile(
-            r"((?:/|%2F)(?:users|units|chargers|delegated-controls)(?:/|%2F))"
+            r"((?:/|%2F)(?:users|units|chargers|vehicles|delegated-controls)(?:/|%2F))"
             r"(?:[^/\s?'\"%]|%(?!2[fF]|3[fF]))+",
             re.IGNORECASE,
         ),
@@ -93,6 +95,10 @@ TEXT_PATTERNS = [
     ),
     (re.compile(r"Bearer(?:\s|%20|\+)+[\w.~+/=%-]+", re.IGNORECASE), f"Bearer {REDACTED}"),
     (re.compile(r"PSL-\d+", re.IGNORECASE), REDACTED),
+    # Each identifies an account, a vehicle, or something which belongs to them
+    (re.compile(
+        r"(?<![0-9a-f])[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}(?![0-9a-f])", re.IGNORECASE
+    ), REDACTED),
 ]
 
 # Runs which may hold JSON web tokens, which can follow other characters, such

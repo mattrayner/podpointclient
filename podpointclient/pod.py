@@ -12,6 +12,7 @@ from .charge import Charge
 from .charge_mode import ChargeMode
 from .charge_override import ChargeOverride
 from .connectivity_status import ConnectivityStatus
+from .smart_charging import LinkedVehicle
 
 
 _LOGGER: logging.Logger = logging.getLogger(__name__)
@@ -184,6 +185,7 @@ class Pod:
         self.charging_state: Optional[str]       = None
         self.connectivity_status: Optional[ConnectivityStatus] = None
         self.smart_charging_status: Optional[str] = None
+        self.vehicle: Optional[LinkedVehicle] = None
         self.manual_schedules: List[Schedule] = []
 
         self.firmware: Union[Firmware, None] = None

@@ -1,5 +1,13 @@
 # Pod Point Client Changelog
 
+## 2.3.0
+
+* `async_get_smart_charging` returns the smart charging status along with the vehicles linked to a Pod Home charger, and their battery levels and charge limits
+
+* One unreadable part of a charge or connectivity status no longer loses the rest of it, and a charging time which is not a whole number of seconds is `None`
+* Redact vehicle and device ids from debug logs wherever they appear
+* `async_delete_charge_override` accepts a `200` reply on every charger
+
 ## 2.2.2
 
 * A client can be created outside a running event loop. Its HTTP session is created on first use, unless one is passed in
