@@ -1,10 +1,11 @@
 """A set of helper functions used internally"""
-from typing import Any, Callable, Dict, Iterable, List, Optional, TypeVar, cast
 import asyncio
-import logging
-from datetime import datetime, timezone
+from collections.abc import Callable, Iterable
+from datetime import UTC, datetime
 from json import loads
+import logging
 import re
+from typing import Any, TypeVar, cast
 from urllib.parse import quote
 
 import aiohttp
@@ -13,7 +14,6 @@ from ..errors import APIError, ApiConnectionError, ApiTimeoutError
 from .redact import redact_text
 
 
-TIMEOUT=10
 HEADERS = {"Content-type": "application/json; charset=UTF-8"}
 
 # Google's Identity Toolkit reports throttling as a 400 with one of these
@@ -25,7 +25,28 @@ API_KEY_ERROR_MESSAGES = ("API key not valid", "API key expired")
 
 _LOGGER: logging.Logger = logging.getLogger(__name__)
 
-def auth_headers(access_token: Optional[str]) -> Dict[str, str]:
+def as_dict(value: Any) -> dict[str, Any]:
+    """Return value if it is a dict, otherwise an empty dict."""
+    return value if isinstance(value, dict) else {}
+
+def request_timeout(
+    session: aiohttp.ClientSession | None,
+    timeout: float | None,
+) -> aiohttp.ClientTimeout:
+    """Our total timeout, keeping any tighter settings of the session."""
+    session_timeout = getattr(session, "timeout", None)
+    if not isinstance(session_timeout, aiohttp.ClientTimeout):
+        return aiohttp.ClientTimeout(total=timeout)
+
+    totals = [value for value in (timeout, session_timeout.total) if value]
+    return aiohttp.ClientTimeout(
+        total=min(totals, default=None),
+        connect=session_timeout.connect,
+        sock_connect=session_timeout.sock_connect,
+        sock_read=session_timeout.sock_read
+    )
+
+def auth_headers(access_token: str | None) -> dict[str, str]:
     """Given an access token, return the headers we should send to pod point."""
     auth_header = {"Authorization": f"Bearer {access_token}"}
     combined_headers = HEADERS.copy()
@@ -34,7 +55,7 @@ def auth_headers(access_token: Optional[str]) -> Dict[str, str]:
 
 def path_segment(value: object) -> str:
     """Encode an identifier so that it is always exactly one segment of a URL path"""
-    if value is None:
+    if value is None or isinstance(value, bool) or not isinstance(value, (str, int)):
         raise APIError("Unable to build a Pod Point URL from an invalid identifier")
     segment = str(value)
     if segment in ("", ".", ".."):
@@ -46,31 +67,41 @@ async def async_read_json_value(response: aiohttp.ClientResponse) -> Any:
 
     These are never AuthError or SessionError, as an unreadable reply (such as a
     maintenance page) does not mean the credentials are wrong."""
+    closed = False
     try:
         return await response.json()
-    except aiohttp.ContentTypeError as exception:
+    except aiohttp.ContentTypeError:
         raise APIError(
             f"Unexpected non-JSON response ({response.status}) from Pod Point",
             status=response.status
         ) from None  # the aiohttp error holds the request URL
-    except ValueError:
+    except (ValueError, RecursionError):
         raise APIError(
             f"Invalid JSON in response ({response.status}) from Pod Point",
             status=response.status
         ) from None
     # Before ClientError, as aiohttp's timeouts are both
     except asyncio.TimeoutError as exception:
+        closed = True
+        if hasattr(response, "close"):
+            response.close()
         raise ApiTimeoutError(
             f"Timeout reading response from Pod Point - {redact_text(exception)}",
             status=response.status
         ) from None
     except aiohttp.ClientError as exception:
+        closed = True
+        if hasattr(response, "close"):
+            response.close()
         raise ApiConnectionError(
             f"Error reading response from Pod Point - {redact_text(exception)}",
             status=response.status
         ) from None
+    finally:
+        if not closed and hasattr(response, "release"):
+            response.release()
 
-async def async_read_json(response: aiohttp.ClientResponse) -> Optional[Dict[str, Any]]:
+async def async_read_json(response: aiohttp.ClientResponse) -> dict[str, Any] | None:
     """As async_read_json_value, but only accepting a JSON object (or null)."""
     json = await async_read_json_value(response)
 
@@ -80,7 +111,7 @@ async def async_read_json(response: aiohttp.ClientResponse) -> Optional[Dict[str
             status=response.status
         )
 
-    return cast(Optional[Dict[str, Any]], json)
+    return cast(dict[str, Any] | None, json)
 
 def is_temporary_error(status: int, body: Any) -> bool:
     """Is an error response temporary (rate limiting or a server error), rather
@@ -130,7 +161,7 @@ def is_api_key_error(status: int, body: Any) -> bool:
 
     return isinstance(message, str) and message.startswith(API_KEY_ERROR_MESSAGES)
 
-def lazy_convert_to_datetime(date_string: Optional[str]) -> Optional[datetime]:
+def lazy_convert_to_datetime(date_string: str | None) -> datetime | None:
     """Convert a string datetime representation to a time-zoned datetime object.
 
     A string without an offset is taken to be UTC."""
@@ -149,7 +180,7 @@ def lazy_convert_to_datetime(date_string: Optional[str]) -> Optional[datetime]:
         date_string
     )
 
-    date_time: Optional[datetime] = None
+    date_time: datetime | None = None
     # Example: 2022-01-25T09:00:00+00:00
     try:
         date_time = datetime.fromisoformat(date_string)
@@ -160,11 +191,11 @@ def lazy_convert_to_datetime(date_string: Optional[str]) -> Optional[datetime]:
         )
 
     if date_time is not None and date_time.tzinfo is None:
-        date_time = date_time.replace(tzinfo=timezone.utc)
+        date_time = date_time.replace(tzinfo=UTC)
 
     return date_time
 
-def lazy_iso_format_datetime(date_time: Optional[datetime]) -> Optional[str]:
+def lazy_iso_format_datetime(date_time: datetime | None) -> str | None:
     """Format a datetime object into an iso_format, if a datetime is passed."""
     if not isinstance(date_time, datetime):
         return None
@@ -178,13 +209,13 @@ def build_each(
     items: Iterable[Any],
     item_type: str,
     require_one: bool = True,
-    status: Optional[int] = None,
-) -> List[_Built]:
+    status: int | None = None,
+) -> list[_Built]:
     """Build an object for each item which is not null, skipping any which cannot be read.
 
     Raises an APIError if none of them can be, as that is not the same as having none,
     unless require_one is False because the caller checks that itself."""
-    built: List[_Built] = []
+    built: list[_Built] = []
     skipped = False
     for item in items:
         if item is None:

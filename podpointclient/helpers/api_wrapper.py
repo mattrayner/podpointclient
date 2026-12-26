@@ -2,20 +2,20 @@
 import asyncio
 import math
 import re
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
-from typing import Any, Dict, NoReturn, Optional, Type
-import time
 import logging
 from socket import gaierror
+import time
+from typing import Any, NoReturn
+
 import aiohttp
 
 from ..errors import APIError, AuthError, SessionError, ApiConnectionError, ApiTimeoutError, ApiServerError
-from .functions import is_api_key_error, is_temporary_error
+from .functions import is_api_key_error, is_temporary_error, request_timeout
 from .redact import debug_error_body, redact_body, redact_text
 
-TIMEOUT=10
-HEADERS = {"Content-type": "application/json; charset=UTF-8"}
+TIMEOUT = 10
 # The longest wait to report from a Retry-After header, in seconds
 MAX_RETRY_AFTER = 3600
 # The statuses which mean that sign in or session creation rejected the credentials
@@ -24,7 +24,7 @@ REJECTION_STATUSES = (400, 401, 403, 422)
 _LOGGER: logging.Logger = logging.getLogger(__name__)
 
 
-def _retry_after(value: Any) -> Optional[float]:
+def _retry_after(value: Any) -> float | None:
     """Seconds to wait, from a Retry-After header holding seconds or an HTTP date"""
     if not isinstance(value, str):
         return None
@@ -36,8 +36,8 @@ def _retry_after(value: Any) -> Optional[float]:
         else:
             date = parsedate_to_datetime(value)
             if date.tzinfo is None:
-                date = date.replace(tzinfo=timezone.utc)
-            seconds = (date - datetime.now(timezone.utc)).total_seconds()
+                date = date.replace(tzinfo=UTC)
+            seconds = (date - datetime.now(UTC)).total_seconds()
     except (TypeError, ValueError, OverflowError):
         return None
 
@@ -50,24 +50,46 @@ class APIWrapper:
     """Wrapper around calls to the pod point API"""
     def __init__(
         self,
-        session: Optional[aiohttp.ClientSession] = None,
-        timeout: Optional[float] = TIMEOUT,
+        session: aiohttp.ClientSession | None = None,
+        timeout: float | None = TIMEOUT,
         http_debug: bool = False
     ) -> None:
-        self._timeout: Optional[float] = timeout
+        self._timeout: float | None = timeout
         self._http_debug: bool = http_debug
-        self._session: Optional[aiohttp.ClientSession] = session
+        self._session: aiohttp.ClientSession | None = session
 
-    def set_session(self, session: aiohttp.ClientSession) -> None:
+    def set_session(self, session: aiohttp.ClientSession | None) -> None:
         """Attach an HTTP session to this wrapper."""
         self._session = session
+
+    async def request(
+        self,
+        method: str,
+        url: str,
+        headers: dict[str, Any],
+        params: dict[str, Any] | None = None,
+        body: Any = None,
+        exception_class: type[APIError] = APIError,
+    ) -> aiohttp.ClientResponse:
+        """Make an HTTP request using the named method."""
+        if method == "get":
+            return await self.get(url=url, headers=headers, params=params, exception_class=exception_class)
+        if method == "put":
+            return await self.put(url=url, body=body, headers=headers, params=params, exception_class=exception_class)
+        if method == "post":
+            return await self.post(url=url, body=body, headers=headers, params=params, exception_class=exception_class)
+        if method == "patch":
+            return await self.patch(url=url, body=body, headers=headers, params=params, exception_class=exception_class)
+        if method == "delete":
+            return await self.delete(url=url, headers=headers, params=params, exception_class=exception_class)
+        raise ValueError(f"Method '{method}' not supported")
 
     async def get(
         self,
         url: str,
-        headers: Dict[str, Any],
-        params: Optional[Dict[str, Any]] = None,
-        exception_class: Type[APIError] = APIError
+        headers: dict[str, Any],
+        params: dict[str, Any] | None = None,
+        exception_class: type[APIError] = APIError
     ) -> aiohttp.ClientResponse:
         """Make a GET request"""
         return await self.__wrapper(
@@ -82,9 +104,9 @@ class APIWrapper:
         self,
         url: str,
         body: Any,
-        headers: Dict[str, Any],
-        params: Optional[Dict[str, Any]] = None,
-        exception_class: Type[APIError] = APIError
+        headers: dict[str, Any],
+        params: dict[str, Any] | None = None,
+        exception_class: type[APIError] = APIError
     ) -> aiohttp.ClientResponse:
         """Make a PUT request"""
         return await self.__wrapper(
@@ -100,9 +122,9 @@ class APIWrapper:
         self,
         url: str,
         body: Any,
-        headers: Dict[str, Any],
-        params: Optional[Dict[str, Any]] = None,
-        exception_class: Type[APIError] = APIError
+        headers: dict[str, Any],
+        params: dict[str, Any] | None = None,
+        exception_class: type[APIError] = APIError
     ) -> aiohttp.ClientResponse:
         """Make a POST request"""
         return await self.__wrapper(
@@ -118,9 +140,9 @@ class APIWrapper:
         self,
         url: str,
         body: Any,
-        headers: Dict[str, Any],
-        params: Optional[Dict[str, Any]] = None,
-        exception_class: Type[APIError] = APIError
+        headers: dict[str, Any],
+        params: dict[str, Any] | None = None,
+        exception_class: type[APIError] = APIError
     ) -> aiohttp.ClientResponse:
         """Make a PATCH request"""
         return await self.__wrapper(
@@ -135,11 +157,11 @@ class APIWrapper:
     async def delete(
         self,
         url: str,
-        headers: Dict[str, Any],
-        params: Optional[Dict[str, Any]] = None,
-        exception_class: Type[APIError] = APIError
+        headers: dict[str, Any],
+        params: dict[str, Any] | None = None,
+        exception_class: type[APIError] = APIError
     ) -> aiohttp.ClientResponse:
-        """Make a GET request"""
+        """Make a DELETE request"""
         return await self.__wrapper(
             method="delete",
             url=url,
@@ -153,9 +175,9 @@ class APIWrapper:
         method: str,
         url: str,
         data: Any = None,
-        headers: Optional[Dict[str, Any]] = None,
-        params: Optional[Dict[str, Any]] = None,
-        exception_class: Type[APIError] = APIError
+        headers: dict[str, Any] | None = None,
+        params: dict[str, Any] | None = None,
+        exception_class: type[APIError] = APIError
     ) -> aiohttp.ClientResponse:
         """Get information from the API."""
         if data is None:
@@ -172,8 +194,8 @@ class APIWrapper:
             ):
                 raise asyncio.TimeoutError()
 
-            timeout = self.__request_timeout()
-            start_time = time.time()
+            timeout = request_timeout(self._session, self._timeout)
+            start_time = time.monotonic()
             _LOGGER.debug("%s %s", method.upper(), redact_text(url))
 
             if method not in ("get", "put", "post", "patch", "delete"):
@@ -183,7 +205,7 @@ class APIWrapper:
             if session is None:
                 raise RuntimeError("HTTP session is not initialised")
 
-            response: Optional[aiohttp.ClientResponse] = None
+            response: aiohttp.ClientResponse | None = None
 
             # Requests never follow redirects, as a 3xx would leak Authorization
             # headers or body credentials to another host
@@ -251,7 +273,7 @@ class APIWrapper:
 Received a None response when querying."
                 )
 
-            end_time = time.time()
+            end_time = time.monotonic()
             _LOGGER.debug("%s - %ss", response.status, end_time - start_time)
 
             if response.status < 200 or response.status > 204:
@@ -304,28 +326,24 @@ Received a None response when querying."
             _LOGGER.error("Something really wrong happened")
             raise exception
 
-    def __request_timeout(self) -> aiohttp.ClientTimeout:
-        """Our total timeout, keeping any tighter settings of the session."""
-        session_timeout = getattr(self._session, "timeout", None)
-        if not isinstance(session_timeout, aiohttp.ClientTimeout):
-            return aiohttp.ClientTimeout(total=self._timeout)
-
-        totals = [value for value in (self._timeout, session_timeout.total) if value]
-        return aiohttp.ClientTimeout(
-            total=min(totals, default=None),
-            connect=session_timeout.connect,
-            sock_connect=session_timeout.sock_connect,
-            sock_read=session_timeout.sock_read
-        )
-
     async def __handle_response_error(
         self,
         response: aiohttp.ClientResponse,
-        exception_class: Type[APIError]
+        exception_class: type[APIError]
     ) -> NoReturn:
         status = response.status
         content_type = getattr(response, "content_type", None)
-        body = await response.text(errors="replace")
+        closed = False
+        try:
+            body = await response.text(errors="replace")
+        except (aiohttp.ClientError, asyncio.TimeoutError):
+            closed = True
+            if hasattr(response, "close"):
+                response.close()
+            raise
+        finally:
+            if not closed and hasattr(response, "release"):
+                response.release()
 
         if self._http_debug:
             _LOGGER.debug(debug_error_body(body, content_type))

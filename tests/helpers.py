@@ -88,4 +88,5 @@ class Mocks:
         file_location = os.path.dirname(__file__)
         path = f'fixtures/{fixture_name}.json'
         abs_file_path = os.path.join(file_location, path)
-        return json.load(open(abs_file_path))
+        with open(abs_file_path) as f:
+            return json.load(f)

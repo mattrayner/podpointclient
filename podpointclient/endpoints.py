@@ -22,7 +22,7 @@ API_BASE_URL = f"https://{API_BASE}{API_VERSION}"
 
 MOBILE_API_BASE_URL = f"https://{MOBILE_API_BASE}"
 
-"""Google endpoint, used for auth"""
+# Google endpoint, used for auth
 GOOGLE_KEY = '?key=AIzaSyCwhF8IOl_7qHXML0pOd5HmziYP46IZAGU'
 PASSWORD_VERIFY = f"/verifyPassword{GOOGLE_KEY}"
 TOKEN = f"/token{GOOGLE_KEY}"

@@ -1,12 +1,9 @@
-from datetime import datetime, timedelta
-from timeit import repeat
 from podpointclient.errors import APIError, SessionError
 from podpointclient.helpers.session import Session
 import aiohttp
-import asyncio
 from aioresponses import aioresponses
 
-from podpointclient.endpoints import API_BASE, API_BASE_URL, API_VERSION, AUTH, SESSIONS
+from podpointclient.endpoints import API_BASE_URL, SESSIONS
 
 import pytest
 

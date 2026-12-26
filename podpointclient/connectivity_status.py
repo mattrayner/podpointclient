@@ -3,7 +3,7 @@
 from datetime import datetime
 from typing import Dict, Any, List, Optional
 from .errors import APIError
-from .helpers.functions import build_each, lazy_convert_to_datetime, lazy_iso_format_datetime
+from .helpers.functions import as_dict, build_each, lazy_convert_to_datetime, lazy_iso_format_datetime
 import json
 
 # {
@@ -35,11 +35,6 @@ import json
 # 	"connectedComponents": ["evses"]
 # }
 
-def _dict(value: Any) -> Dict[str, Any]:
-    """An unreadable part must not lose the rest"""
-    return value if isinstance(value, dict) else {}
-
-
 class Evse:
     """Represents a Location within a charge from pod point"""
 
@@ -47,7 +42,7 @@ class Evse:
         self.id: Optional[int] = data.get('id', None)
         self.architecture: Optional[str] = data.get('architecture', None)
 
-        connectivity_state_data = _dict(data.get('connectivityState'))
+        connectivity_state_data = as_dict(data.get('connectivityState'))
         self.connectivity_state = self.ConnectivityState(data=connectivity_state_data)
 
         connectors_data = data.get('connectors')
@@ -57,7 +52,7 @@ class Evse:
         for connector in (item for item in connectors_data if isinstance(item, dict)):
             self.connectors.append(self.Connector(data=connector))
 
-        energy_offer_status_data = _dict(data.get('energyOfferStatus'))
+        energy_offer_status_data = as_dict(data.get('energyOfferStatus'))
         self.energy_offer_status = self.EnergyOfferStatus(data=energy_offer_status_data)
 
     @property
@@ -129,7 +124,10 @@ class Evse:
             self.reason: Optional[str] = data.get('reason', None)
             self.until: Optional[datetime] = lazy_convert_to_datetime(data.get('until', None))
             self.random_delay: Any = data.get('randomDelay', None)
-            self.do_not_cache: Optional[bool] = data.get('doNotCache', None)
+            do_not_cache = data.get('doNotCache', None)
+            self.do_not_cache: Optional[bool] = (
+                do_not_cache if isinstance(do_not_cache, bool) else None
+            )
 
         @property
         def dict(self) -> Dict[str, Any]:
@@ -151,7 +149,10 @@ class ConnectivityStatus:
 
     def __init__(self, data: Dict[str, Any]) -> None:
         self.ppid: Optional[str] = data.get('ppid', None)
-        self.connected_components: List[str] = data.get('connectedComponents') or []
+        connected_components = data.get('connectedComponents')
+        self.connected_components: List[str] = (
+            connected_components if isinstance(connected_components, list) else []
+        )
 
         evses_data = data.get('evses')
         if evses_data is None:

@@ -1,9 +1,17 @@
-import pytest
-from re import X
+import asyncio
 from datetime import datetime, timezone, timedelta
-from zoneinfo import ZoneInfo
-from podpointclient.helpers.functions import auth_headers, is_temporary_error, lazy_convert_to_datetime, lazy_iso_format_datetime
 import logging
+from unittest.mock import AsyncMock, Mock
+from zoneinfo import ZoneInfo
+
+import aiohttp
+import pytest
+
+from podpointclient.errors import APIError, ApiConnectionError, ApiTimeoutError
+from podpointclient.helpers.functions import (
+    async_read_json_value, auth_headers, is_temporary_error, lazy_convert_to_datetime,
+    lazy_iso_format_datetime, path_segment,
+)
 
 def test_auth_headers():
     expected = {"Content-type": "application/json; charset=UTF-8", "Authorization": "Bearer 1234"}
@@ -83,3 +91,48 @@ def test_is_temporary_error(status, body, expected):
 @pytest.mark.parametrize("value", ["2022-01-25T09:00:00", "2022-01-25 09:00:00.5", "2022-01-25"])
 def test_lazy_convert_to_datetime_assumes_utc(value):
     assert lazy_convert_to_datetime(value).utcoffset() == timedelta(0)
+
+
+@pytest.mark.parametrize("value", [True, False, 1.5, [], {}, object()])
+def test_path_segment_rejects_non_str_or_int(value):
+    with pytest.raises(APIError):
+        path_segment(value)
+
+
+async def test_async_read_json_value_releases_on_success_and_parse_errors():
+    ok = AsyncMock(status=200)
+    ok.json.return_value = {"ok": True}
+    ok.release = Mock()
+    ok.close = Mock()
+    assert await async_read_json_value(ok) == {"ok": True}
+    ok.release.assert_called_once_with()
+    ok.close.assert_not_called()
+
+    for error in (
+        aiohttp.ContentTypeError(Mock(), ()),
+        ValueError("bad json"),
+        RecursionError("too deep"),
+    ):
+        bad = AsyncMock(status=200)
+        bad.json.side_effect = error
+        bad.release = Mock()
+        bad.close = Mock()
+        with pytest.raises(APIError):
+            await async_read_json_value(bad)
+        bad.release.assert_called_once_with()
+        bad.close.assert_not_called()
+
+
+@pytest.mark.parametrize("error,expected", [
+    (asyncio.TimeoutError(), ApiTimeoutError),
+    (aiohttp.ClientPayloadError(), ApiConnectionError),
+])
+async def test_async_read_json_value_closes_on_transport_errors(error, expected):
+    response = AsyncMock(status=200)
+    response.json.side_effect = error
+    response.release = Mock()
+    response.close = Mock()
+    with pytest.raises(expected):
+        await async_read_json_value(response)
+    response.close.assert_called_once_with()
+    response.release.assert_not_called()

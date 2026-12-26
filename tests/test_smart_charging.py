@@ -29,6 +29,9 @@ def test_vehicle():
 @pytest.mark.parametrize("links,level", [
     ([link(False, batteryLevelPercent=1), link(True, batteryLevelPercent=2)], 2),
     ([link(False, batteryLevelPercent=1)], 1),
+    # One which cannot be read does not hide the one Pod Point say is primary
+    ([link(True, batteryLevelPercent=2), None], 2),
+    ([link(True, batteryLevelPercent=2), {"vehicle": {"id": "b"}}], 2),
 ])
 def test_primary_vehicle(links, level):
     assert SmartCharging({"vehicleLinks": links}).primary_vehicle.battery_level == level
@@ -41,6 +44,12 @@ def test_primary_vehicle(links, level):
 ])
 def test_no_clear_primary_vehicle(links):
     assert SmartCharging({"vehicleLinks": links}).primary_vehicle is None
+
+
+def test_whitespace_vehicle_id_is_rejected():
+    vehicle = SmartCharging({"vehicleLinks": [{"isPrimary": True, "vehicle": {"id": "   "}}]}).primary_vehicle
+    assert vehicle is not None
+    assert vehicle.id is None
 
 
 @pytest.mark.parametrize("value", [None, True, "80", -1, 101, float("nan"), [], {}])

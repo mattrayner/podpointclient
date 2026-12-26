@@ -3,7 +3,8 @@ from podpointclient.pod import Firmware, FirmwareStatus, FirmwareVersion
 from datetime import datetime, timezone
 
 def test_complete_firmware():
-    firmware_data = json.load(open('./tests/fixtures/complete_firmware.json')).get('data', [])
+    with open('./tests/fixtures/complete_firmware.json') as f:
+        firmware_data = json.load(f).get('data', [])
     firmware = Firmware(data=firmware_data[0])
 
     assert firmware.serial_number   == '123456789'
@@ -31,3 +32,8 @@ def test_empty_firmware():
     assert firmware.update_status is None
 
     assert firmware.dict == { 'serial_number': None, 'version_info': None, 'update_status': None }
+
+
+def test_firmware_falls_back_when_camel_case_is_none():
+    firmware = Firmware(data={"updateStatus": {"isUpdateAvailable": None, "is_update_available": True}})
+    assert firmware.update_available is True

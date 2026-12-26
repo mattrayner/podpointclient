@@ -1,16 +1,12 @@
 """Represents Pod Point's 'delegated controls', which is what smart charging is based on"""
 
 from datetime import datetime
-from typing import Any, Dict, List, Optional
+from typing import Any
 
-from .helpers.functions import lazy_convert_to_datetime
-
-
-def _dict(value: Any) -> Dict[str, Any]:
-    return value if isinstance(value, dict) else {}
+from .helpers.functions import as_dict, lazy_convert_to_datetime
 
 
-def _percent(value: Any) -> Optional[float]:
+def _percent(value: Any) -> float | None:
     """A percentage, or None for anything which cannot be one"""
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
@@ -23,16 +19,18 @@ class LinkedVehicle:
     Its state comes from the vehicle's manufacturer, so can be hours old: see last_updated"""
 
     def __init__(self, data: Any) -> None:
-        link = _dict(data)
-        vehicle = _dict(link.get("vehicle"))
-        state = _dict(vehicle.get("chargeState"))
+        link = as_dict(data)
+        vehicle = as_dict(link.get("vehicle"))
+        state = as_dict(vehicle.get("chargeState"))
 
         vehicle_id = vehicle.get("id")
-        self.id: Optional[str] = (vehicle_id or None) if isinstance(vehicle_id, str) else None
+        self.id: str | None = (
+            vehicle_id if isinstance(vehicle_id, str) and vehicle_id.strip() else None
+        )
         self.is_primary: bool = link.get("isPrimary") is True
-        self.battery_level: Optional[float] = _percent(state.get("batteryLevelPercent"))
-        self.charge_limit: Optional[float] = _percent(state.get("chargeLimitPercent"))
-        self.last_updated: Optional[datetime] = (
+        self.battery_level: float | None = _percent(state.get("batteryLevelPercent"))
+        self.charge_limit: float | None = _percent(state.get("chargeLimitPercent"))
+        self.last_updated: datetime | None = (
             lazy_convert_to_datetime(state.get("lastUpdated") or None)
         )
 
@@ -45,18 +43,18 @@ class SmartCharging:
     """The smart charging status of a charger, and the vehicles linked to it"""
 
     def __init__(self, data: Any) -> None:
-        data = _dict(data)
+        data = as_dict(data)
         status = data.get("status")
-        self.status: Optional[str] = status if isinstance(status, str) else None
+        self.status: str | None = status if isinstance(status, str) else None
         links = data.get("vehicleLinks")
         # None if Pod Point did not say, which is not the same as there being none. One
         # which cannot be read is kept, so that another is not taken for the primary one
-        self.vehicles: Optional[List[LinkedVehicle]] = (
+        self.vehicles: list[LinkedVehicle] | None = (
             [LinkedVehicle(link) for link in links] if isinstance(links, list) else None
         )
 
     @property
-    def primary_vehicle(self) -> Optional[LinkedVehicle]:
+    def primary_vehicle(self) -> LinkedVehicle | None:
         """The primary vehicle, or the only one. None if it is not clear which that is"""
         vehicles = self.vehicles or []
         candidates = [vehicle for vehicle in vehicles if vehicle.is_primary] or vehicles
