@@ -153,7 +153,9 @@ class ConnectivityStatus:
         self.ppid: Optional[str] = data.get('ppid', None)
         self.connected_components: List[str] = data.get('connectedComponents') or []
 
-        evses_data = data.get('evses') or []
+        evses_data = data.get('evses')
+        if evses_data is None:
+            evses_data = []
         if not isinstance(evses_data, list):
             raise APIError("Unexpected connectivity status response from Pod Point")
         self.evses: List[Evse] = build_each(lambda item: Evse(data=item), evses_data, 'evse')

@@ -140,3 +140,9 @@ def test_a_bad_charging_duration_does_not_lose_the_charge(bad):
 def test_a_charge_with_a_bad_pod_id_is_skipped(bad):
     charges = ChargeFactory().build_charges({"charges": [{"id": 1, "pod": {"id": bad}}, {"id": 2}]})
     assert [charge.id for charge in charges] == [2]
+
+
+@pytest.mark.parametrize("bad", [0, False, {}, ""])
+def test_evses_which_are_not_a_list_are_an_error(bad):
+    with pytest.raises(APIError):
+        ConnectivityStatusFactory().build_connectivity_status({"evses": bad})

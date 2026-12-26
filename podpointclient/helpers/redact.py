@@ -21,7 +21,7 @@ SENSITIVE_KEYS = {
     "registration", "registrationnumber", "vehicleregistration", "vin",
     "enodeuserid", "enodevehicleid", "vehicleregistrationplate",
     "thirdpartymanagerproviderid", "vehicleid", "vehiclelinkid", "deviceid",
-    "vehicleinformation", "registrationplate", "licenseplate", "licenceplate", "numberplate",
+    "interventions", "vehicleinformation", "registrationplate", "licenseplate", "licenceplate", "numberplate",
 }
 
 SENSITIVE_SUFFIXES = ("token", "secret", "password", "cookie")
@@ -83,7 +83,7 @@ TEXT_PATTERNS = [
     # User, unit, and charger ids/PPIDs in URL paths (including %2F-encoded slashes)
     (
         re.compile(
-            r"((?:/|%2F)(?:users|units|chargers|delegated-controls)(?:/|%2F))"
+            r"((?:/|%2F)(?:users|units|chargers|vehicles|delegated-controls)(?:/|%2F))"
             r"(?:[^/\s?'\"%]|%(?!2[fF]|3[fF]))+",
             re.IGNORECASE,
         ),
@@ -96,7 +96,9 @@ TEXT_PATTERNS = [
     (re.compile(r"Bearer(?:\s|%20|\+)+[\w.~+/=%-]+", re.IGNORECASE), f"Bearer {REDACTED}"),
     (re.compile(r"PSL-\d+", re.IGNORECASE), REDACTED),
     # Each identifies an account, a vehicle, or something which belongs to them
-    (re.compile(r"\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b", re.IGNORECASE), REDACTED),
+    (re.compile(
+        r"(?<![0-9a-f])[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}(?![0-9a-f])", re.IGNORECASE
+    ), REDACTED),
 ]
 
 # Runs which may hold JSON web tokens, which can follow other characters, such
