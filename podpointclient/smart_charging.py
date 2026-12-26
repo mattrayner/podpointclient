@@ -27,9 +27,7 @@ class LinkedVehicle:
         self.id: str | None = (
             vehicle_id if isinstance(vehicle_id, str) and vehicle_id.strip() else None
         )
-        raw_primary = link.get("isPrimary")
-        self.is_primary: bool = raw_primary is True
-        self._has_known_primary: bool = isinstance(data, dict) and isinstance(raw_primary, bool)
+        self.is_primary: bool = link.get("isPrimary") is True
         self.battery_level: float | None = _percent(state.get("batteryLevelPercent"))
         self.charge_limit: float | None = _percent(state.get("chargeLimitPercent"))
         self.last_updated: datetime | None = (
@@ -59,9 +57,5 @@ class SmartCharging:
     def primary_vehicle(self) -> LinkedVehicle | None:
         """The primary vehicle, or the only one. None if it is not clear which that is"""
         vehicles = self.vehicles or []
-        if len(vehicles) == 1:
-            return vehicles[0]
-        if any(not vehicle._has_known_primary for vehicle in vehicles):  # pylint: disable=protected-access
-            return None
-        candidates = [vehicle for vehicle in vehicles if vehicle.is_primary]
+        candidates = [vehicle for vehicle in vehicles if vehicle.is_primary] or vehicles
         return candidates[0] if len(candidates) == 1 else None

@@ -66,7 +66,7 @@ TEXT_PATTERNS = [
             r"((?:refresh_token|refreshToken|access_token|accessToken|id_token|idToken"
             r"|password|key|mfaPendingCredential|mfaEnrollmentId"
             r"|sessionInfo|sessionId|session_id|token|phone|mobile|oobCode|registration"
-            r"|(?:\b|(?<=%3F)|(?<=%26))(?:code|vin|vrm|sig|signature|\w*secret))=)[^&\s'\")]+",
+            r"|(?:\b|(?<=%3F)|(?<=%26))(?:code|vin|vrm|sig|signature|\w*secret))=)[^&\s'\"]+",
             re.IGNORECASE,
         ),
         rf"\1{REDACTED}",

@@ -401,6 +401,7 @@ def test_partly_encoded_url_and_encoded_userinfo():
     ("x-api-key: secret-key-1", "secret-key-1"),
     ("x-goog-api-key: AIzaSecretKey", "AIzaSecretKey"),
     ("https%3A%2F%2Fa.com%3FoobCode%3Dsecret-oob%26b%3D2", "secret-oob"),
+    ("password=ab)cd-rest&x=1", "cd-rest"),
     ("phone%3D07700900123%26vrm%3DAB12CDE%26my_secret%3Ds3cr3t", "07700900123"),
     ("https://example.com/charges/99/sessions/88/pods/77", "/99/"),
     ("https://example.com/addresses/12/accounts/34", "/12/"),

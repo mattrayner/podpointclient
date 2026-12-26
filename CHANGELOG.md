@@ -1,5 +1,15 @@
 # Pod Point Client Changelog
 
+## 2.3.1
+
+* Redact more from debug logs: `Authorization` and API key headers, encoded email addresses, phone numbers and vehicle registrations in URLs, more charger numbers, and the ids of charges, addresses, accounts and boosts
+* A failing `on_refresh_token` callback logs only the type of the error, as its message could hold a token
+* Connections are released, or closed if a reply cannot be read, on every path
+* Starting and completing two-factor sign in cannot overlap with a token refresh, and keep any tighter timeouts of the session
+* A client which created its own session can be used again after `async_close`
+* `perpage` must be a positive number or `all`, and identifiers in URLs must be text or whole numbers
+* Null or unexpected values in schedules, firmware and connectivity statuses are read as unknown, or from the other spelling of the field
+
 ## 2.3.0
 
 * `async_get_smart_charging` returns the smart charging status along with the vehicles linked to a Pod Home charger, and their battery levels and charge limits
