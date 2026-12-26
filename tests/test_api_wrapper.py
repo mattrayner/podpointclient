@@ -3,7 +3,7 @@ from contextlib import asynccontextmanager
 from unittest.mock import AsyncMock
 from urllib import response
 import aiohttp
-from podpointclient.errors import APIError, ApiConnectionError, ApiServerError, AuthError, SessionError
+from podpointclient.errors import APIError, ApiConnectionError, ApiServerError, ApiTimeoutError, AuthError, SessionError
 from podpointclient.helpers.api_wrapper import APIWrapper
 from podpointclient.helpers.functions import async_read_json
 import pytest
@@ -222,11 +222,11 @@ async def test_tighter_session_timeouts_are_kept(session_timeout):
       with pytest.raises(ApiConnectionError, match="Timeout error"):
         await asyncio.wait_for(APIWrapper(session, timeout=30).get(url, headers={}), 5)
 
-@pytest.mark.parametrize("timeout", [0, -1])
+@pytest.mark.parametrize("timeout", [0, -1, float("nan"), float("inf"), float("-inf")])
 async def test_zero_timeout_fails_without_a_request(timeout):
   session = AsyncMock()
 
-  with pytest.raises(ApiConnectionError, match="Timeout error"):
+  with pytest.raises(ApiTimeoutError, match="Timeout error"):
     await APIWrapper(session, timeout=timeout).get("https://google.com/api/v1/test", headers={})
 
   session.get.assert_not_called()
@@ -241,3 +241,18 @@ async def test_api_error_is_not_reported_as_unexpected(caplog):
         await APIWrapper(session).get("https://google.com/api/v1/test", headers={})
 
   assert "Something really wrong happened" not in caplog.text
+
+
+async def test_get_does_not_follow_redirects():
+  async with aiohttp.ClientSession() as session:
+    with aioresponses() as m:
+      m.get(
+        "https://example.com/a",
+        status=307,
+        headers={"Location": "https://evil.example/b"},
+      )
+      with pytest.raises(APIError):
+        await APIWrapper(session).get("https://example.com/a", headers={"Authorization": "Bearer secret"})
+      assert {url.host for _, url in m.requests} == {"example.com"}
+      calls = m.requests[("GET", aiohttp.client.URL("https://example.com/a"))]
+      assert calls[0].kwargs["allow_redirects"] is False

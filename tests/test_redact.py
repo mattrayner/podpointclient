@@ -197,9 +197,13 @@ def test_redaction_never_raises():
 def test_debug_error_body():
     result = debug_error_body("Oops a@example.com " + "x" * 500, "text/html")
 
-    assert result.startswith("Non-JSON error body (text/html): Oops " + REDACTED)
-    assert len(result) < 250
+    assert result == "Non-JSON error body (text/html): <non-JSON body omitted, 519 characters>"
+    assert "Oops" not in result
+    assert "a@example.com" not in result
     assert SECRET not in debug_error_body('{"email": "' + SECRET, "application/json")
+    assert SECRET not in debug_error_body(f'while(1);{{"email": "{SECRET}"}}', "application/json")
+    assert "\r" not in debug_error_body("oops", "text/html\r\nFake: header")
+    assert "\n" not in debug_error_body("oops", "text/html\r\nFake: header")
 
 
 @pytest.mark.parametrize("http_debug", [True, False])
@@ -212,7 +216,10 @@ async def test_non_json_error_body_only_logged_with_http_debug(caplog, http_debu
                 await APIWrapper(http, http_debug=http_debug).get(url, headers={})
 
     assert "Gateway broke" not in str(exc_info.value)
-    assert ("Non-JSON error body (text/html): Gateway broke" in caplog.text) is http_debug
+    assert "Gateway broke" not in caplog.text
+    assert (
+        "Non-JSON error body (text/html): <non-JSON body omitted, 13 characters>" in caplog.text
+    ) is http_debug
 
 
 @pytest.mark.parametrize("error", [
@@ -286,3 +293,101 @@ async def test_error_status_and_classification_survive_redaction(status):
 
     assert exc_info.value.status == status
     assert SECRET not in str(exc_info.value)
+
+
+def test_redact_paths_with_units_and_encoded_slashes():
+    assert redact_text("https://example.com/units/198765/firmware") == (
+        f"https://example.com/units/{REDACTED}/firmware"
+    )
+    assert redact_text("https://example.com/users%2F98765%2Fpods") == (
+        f"https://example.com/users%2F{REDACTED}%2Fpods"
+    )
+    assert redact_text("https://example.com/units%2f198765/charge-schedules") == (
+        f"https://example.com/units%2f{REDACTED}/charge-schedules"
+    )
+
+
+def test_redact_unit_id_and_wrapper_data_ids():
+    data = {
+        "unitId": 123,
+        "users": {"data": {"id": 123}},
+        "sessions": {"data": {"id": "S"}},
+        "pods": {"data": [{"id": 2}]},
+    }
+    assert redact(data) == {
+        "unitId": REDACTED,
+        "users": {"data": {"id": REDACTED}},
+        "sessions": {"data": {"id": REDACTED}},
+        "pods": {"data": [{"id": 2}]},
+    }
+
+
+@pytest.mark.parametrize("text", [
+    f"idToken={SECRET}",
+    f"refreshToken={SECRET}&a=1",
+    f"accessToken={SECRET}",
+    f"mfaPendingCredential={SECRET}",
+    f"mfaEnrollmentId={SECRET}",
+    f"sessionInfo={SECRET}",
+    f"sessionId={SECRET}",
+    f"session_id={SECRET}",
+    f"code={SECRET}&foo=bar",
+    f"Cookie: session={SECRET}; theme=dark",
+    f"Set-Cookie: session={SECRET}; HttpOnly",
+])
+def test_redact_additional_form_and_cookie_headers(text):
+    assert SECRET not in redact_text(text)
+    assert REDACTED in redact_text(text)
+
+
+def test_redact_code_does_not_mangle_status_code():
+    assert redact_text("status_code=200") == "status_code=200"
+
+
+def test_redact_encoded_jwt_and_url_userinfo_and_encoded_query():
+    assert redact_text("eyJhbGci%2EeyJzdWIi%2Ec2lnbmF0dXJl") == REDACTED
+    assert redact_text("https://user:pass@squid:3128/users/99") == (
+        f"https://{REDACTED}@squid:3128/users/{REDACTED}"
+    )
+    assert redact_text("HTTPS://user:p@ss@squid:3128/users/99") == (
+        f"HTTPS://{REDACTED}@squid:3128/users/{REDACTED}"
+    )
+    assert redact_text("https://alice:secret%3F123@squid:3128/users/99") == (
+        f"https://{REDACTED}@squid:3128/users/{REDACTED}"
+    )
+    assert redact_text("https://example.com/users/99%3Ftoken=abc") == (
+        f"https://example.com/users/{REDACTED}"
+    )
+
+
+def test_error_data_wrapper_still_redacts_name():
+    assert redact({"error": {"data": {"name": "Alice Smith"}}}) == {
+        "error": {"data": {"name": REDACTED}}
+    }
+
+
+def test_unit_ids_of_a_user_and_a_charge():
+    data = {"users": {"unit": {"id": 1, "pod": {"id": 1}}}, "charges": [{"id": 5, "pod": {"id": 1}}]}
+    assert redact(data) == {
+        "users": {"unit": {"id": REDACTED, "pod": {"id": REDACTED}}},
+        "charges": [{"id": 5, "pod": {"id": REDACTED}}],
+    }
+
+
+@pytest.mark.parametrize("name", ["key", "code", "token", "access_token", "refreshToken", "sessionId"])
+def test_encoded_query_of_an_encoded_url(name):
+    text = f"to=https%3A%2F%2Fa.com%2Funits%2F99%3Fa%3D1%26{name}%3Dabc%2Fdef%26b%3D2"
+    assert redact_text(text) == (
+        f"to=https%3A%2F%2Fa.com%2Funits%2F{REDACTED}%3Fa%3D1%26{name}%3D{REDACTED}%26b%3D2"
+    )
+    assert redact_text(f"{name}=abc%26def") == f"{name}={REDACTED}"
+
+
+def test_partly_encoded_url_and_encoded_userinfo():
+    assert redact_text("to=https%3A%2F%2Fa.com%3Fcode=abc%26b=2") == (
+        f"to=https%3A%2F%2Fa.com%3Fcode={REDACTED}"
+    )
+    assert redact_text("to=https%3A%2F%2Falice%3Aabc%40squid%3A3128%2Fx") == (
+        f"to=https%3A%2F%2F{REDACTED}%40squid%3A3128%2Fx"
+    )
+    assert redact_text("(key%3Dabc) next") == f"(key%3D{REDACTED}) next"

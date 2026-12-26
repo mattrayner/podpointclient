@@ -1,7 +1,6 @@
 pytest>=8
 aioresponses
 freezegun
-pytz
 pytest-aiohttp
 pytest-asyncio>=0.24
 pytest-cov

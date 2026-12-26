@@ -98,15 +98,84 @@ async def test_single_page_methods_return_lists(client, kind):
 
 
 @pytest.mark.parametrize("unreadable_page", [1, 2])
-@pytest.mark.parametrize("page_count", [3, None])
-async def test_one_unreadable_charge_alone_on_a_page(client, unreadable_page, page_count):
-    pages = [body("charges", [1, 2], page_count), body("charges", [3, 4], page_count),
-             body("charges", [5], page_count)]
+async def test_one_unreadable_charge_alone_on_a_page(client, unreadable_page):
+    """Stopping there would return part of the history as if it were all of it"""
+    pages = [body("charges", [1, 2], 3), body("charges", [3, 4], 3),
+             body("charges", [5], 3)]
     pages[unreadable_page - 1]["charges"] = [{"id": 9, "location": "x"}, {"pod": 5}]
     pages[2]["charges"] = [{"pod": 5}]
 
     expected = [3, 4] if unreadable_page == 1 else [1, 2]
     assert await get_all(client, "charges", pages) == expected
+
+
+async def test_unreadable_page_without_page_count_stops_immediately(client):
+    fetch = AsyncMock(return_value=([], 50, None, True))
+    with pytest.raises(APIError, match="Unable to read any"):
+        await client._async_get_all(fetch, page_size=50)
+    assert fetch.await_count == 1
+
+
+async def test_unreadable_later_page_without_page_count_raises_api_error(client):
+    pages = [body("charges", [1, 2]), {"charges": [{"pod": 5}, {"pod": 6}]}]
+    with aioresponses() as m:
+        m.get(url("charges", 1), payload=pages[0])
+        m.get(url("charges", 2), payload=pages[1])
+        with pytest.raises(APIError, match="Unable to read any result on a page"):
+            await client.async_get_all_charges(perpage=2)
+
+
+async def test_null_later_page_without_page_count_raises_api_error(client):
+    """Rather than returning only the pages before it"""
+    pages = [body("charges", [1, 2]), body("charges", [None, None]), body("charges", [3])]
+    with pytest.raises(APIError, match="Unable to read any result on a page"):
+        await get_all(client, "charges", pages)
+
+
+async def test_unreadable_last_page_without_page_count_is_skipped(client):
+    """It is not full, so nothing can follow it"""
+    pages = [body("charges", [1, 2]), {"charges": [{"pod": 5}]}]
+    assert await get_all(client, "charges", pages) == [1, 2]
+
+
+async def test_all_null_page_without_page_count_is_not_an_empty_list(client):
+    with pytest.raises(APIError, match="Unable to read any result on a page"):
+        await get_all(client, "charges", [body("charges", [None, None])])
+
+
+@pytest.mark.parametrize("unread", [None, {"id": 9, "location": "x"}])
+async def test_a_repeat_beside_an_unread_result_does_not_end_the_list(client, unread):
+    pages = [body("charges", [1, 2]), {"charges": [{"id": 2}, unread]}, body("charges", [3])]
+    assert await get_all(client, "charges", pages) == [1, 2, 3]
+
+
+async def test_ignored_page_with_an_unread_result_stops(client):
+    page = body("charges", [1, None])
+    assert await get_all(client, "charges", [page, page]) == [1]
+
+
+async def test_cycling_pages_with_unread_results_stop(client):
+    one, two = body("charges", [1, None]), body("charges", [2, None])
+    assert await get_all(client, "charges", [one, two, one]) == [1, 2]
+
+
+async def test_page_count_of_zero_is_not_believed(client):
+    pages = [body("charges", [1, 2], 0), body("charges", [3], 0)]
+    assert await get_all(client, "charges", pages) == [1, 2, 3]
+
+
+@pytest.mark.parametrize("bad_id", [{}, [], True])
+async def test_unhashable_or_bool_charge_id_is_skipped_and_does_not_crash(client, bad_id):
+    pages = [{"charges": [{"id": bad_id}, {"id": 1}]}, {"charges": []}]
+    assert await get_all(client, "charges", pages) == [1]
+
+
+@pytest.mark.parametrize("bad_id", [{}, [], True])
+async def test_unhashable_or_bool_pod_id_raises_api_error(client, bad_id):
+    with aioresponses() as m:
+        m.get(url("pods", 1), payload={"pods": [{"id": bad_id}]})
+        with pytest.raises(APIError):
+            await client.async_get_all_pods(perpage=2)
 
 
 async def test_no_readable_charge_on_any_page_is_an_error(client):

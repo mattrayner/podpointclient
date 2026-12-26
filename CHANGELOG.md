@@ -1,5 +1,19 @@
 # Pod Point Client Changelog
 
+## 2.2.2
+
+* A client can be created outside a running event loop. Its HTTP session is created on first use, unless one is passed in
+* `GET` requests no longer follow redirects, so an access token is never sent to another host
+* `Charge.energy_cost` is `None`, rather than `0`, when Pod Point do not send a cost
+* Prefer an active timed boost over an open-ended override when Pod Point return both
+* Pods and charges whose `id` is not an integer cannot be read, instead of failing later
+* Raise an error, rather than returning only part of the results, when nothing on a full page can be read and Pod Point do not say how many pages there are
+* A failure to sign in because of an unexpected reply raises the new `SignInError`, an `APIError` with the status, so it is not mistaken for the reply to the request itself
+* `async_set_charge_mode_smart` succeeds if there is no override to delete, as `async_delete_charge_override` does
+* Schedule days sent as text are understood when setting a schedule
+* Redact more from debug logs: vehicle and unit IDs, encoded URLs, cookies, proxy credentials and non-JSON error bodies. Errors no longer include the content which could not be read
+* Loggers are named after their modules. `podpointclient` still controls all of them
+
 ## 2.2.1
 
 * `async_get_charge_override` falls back to the Pod Home endpoint when the legacy one returns `403`, as setting and deleting an override already did

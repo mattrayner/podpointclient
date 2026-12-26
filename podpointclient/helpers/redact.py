@@ -17,36 +17,76 @@ SENSITIVE_KEYS = {
     "businessname", "location", "lat", "lng", "latitude", "longitude", "description",
     "authorization", "apikey", "key", "sessionid", "sessioninfo",
     "mfapendingcredential", "mfaenrollmentid",
-    "userid", "uid", "uuid", "localid", "ppid", "serialnumber",
+    "userid", "unitid", "uid", "uuid", "localid", "ppid", "serialnumber",
     "registration", "registrationnumber", "vehicleregistration", "vin",
+    "enodeuserid", "enodevehicleid", "vehicleregistrationplate",
+    "thirdpartymanagerproviderid",
 }
 
 SENSITIVE_SUFFIXES = ("token", "secret", "password", "cookie")
 
-# Objects whose own 'id' identifies the user or their session
-SENSITIVE_ID_PARENTS = {"users", "sessions"}
+# Objects whose own 'id' identifies the user, their session or their unit. The pod of a
+# charge has the id of its unit
+SENSITIVE_ID_PARENTS = {"users", "sessions", "unit", "pod", "vehicle", "vehiclelinks", "intents"}
+
+# Wrapper keys which pass their parent context down to children
+TRANSPARENT_PARENTS = {"data"}
 
 # Objects whose name and description are catalogue or error text, not personal data
 PUBLIC_NAME_PARENTS = {"model", "status", "statuses", "make", "socket", "error", "errors"}
 
-# How much of a non-JSON error body to show when debugging
-SNIPPET_LENGTH = 200
-
 # These must stay linear, as bodies can be large: each may only start matching at
 # the beginning of a run of characters, or must consume the whole run
 TEXT_PATTERNS = [
-    # Query strings can hold keys and tokens
-    (re.compile(r"(https?://[^\s?'\")]+)(?:\?[^\s'\")]*)?"), r"\1"),
+    # Userinfo in URLs, including single-label hosts like squid:3128
+    (re.compile(r"(https?://)[^/?#\s]+@", re.IGNORECASE), rf"\1{REDACTED}@"),
+    # The same in an encoded URL
+    (
+        re.compile(
+            r"(https?%3A%2F%2F)(?:[^/?#\s%]|%(?!2F|3F|23|40))+%40", re.IGNORECASE
+        ),
+        rf"\1{REDACTED}%40",
+    ),
+    # Query strings (including %3F-encoded) can hold keys and tokens
+    (
+        re.compile(
+            r"(https?://(?:[^?\s'\")%]|%(?!3[fF]))+)(?:(?:\?|%3[fF])[^\s'\")]*)?",
+            re.IGNORECASE,
+        ),
+        r"\1",
+    ),
     # Form encoded values
     (
         re.compile(
-            r"((?:refresh_token|access_token|id_token|client_secret|password|key)=)[^&\s'\"]+",
-            re.IGNORECASE
+            r"((?:refresh_token|refreshToken|access_token|accessToken|id_token|idToken"
+            r"|client_secret|password|key|mfaPendingCredential|mfaEnrollmentId"
+            r"|sessionInfo|sessionId|session_id|token"
+            r"|(?:\b|(?<=%3F)|(?<=%26))code)=)[^&\s'\"]+",
+            re.IGNORECASE,
         ),
-        rf"\1{REDACTED}"
+        rf"\1{REDACTED}",
     ),
-    # User ids and PPIDs in URL paths
-    (re.compile(r"(/(?:users|chargers|delegated-controls)/)[^/\s?'\"]+"), rf"\1{REDACTED}"),
+    # The same in an encoded URL, where %26 separates the values
+    (
+        re.compile(
+            r"((?:refresh_?token|access_?token|id_?token|client_secret|password|key"
+            r"|mfaPendingCredential|mfaEnrollmentId|sessionInfo|session_?id"
+            r"|token|(?:\b|(?<=%3F)|(?<=%26))code)%3D)(?:[^&\s'\")%]|%(?!26))+",
+            re.IGNORECASE,
+        ),
+        rf"\1{REDACTED}",
+    ),
+    # Cookie headers
+    (re.compile(r"((?:Set-)?Cookie:[ \t]*)[^\r\n]+", re.IGNORECASE), rf"\1{REDACTED}"),
+    # User, unit, and charger ids/PPIDs in URL paths (including %2F-encoded slashes)
+    (
+        re.compile(
+            r"((?:/|%2F)(?:users|units|chargers|delegated-controls)(?:/|%2F))"
+            r"(?:[^/\s?'\"%]|%(?!2[fF]|3[fF]))+",
+            re.IGNORECASE,
+        ),
+        rf"\1{REDACTED}",
+    ),
     (
         re.compile(r"(?<![\w.+%-])[\w.+%-]+(?:@|%40)[\w-]{1,63}(?:\.[\w-]{1,63}){1,8}"),
         REDACTED
@@ -57,21 +97,28 @@ TEXT_PATTERNS = [
 
 # Runs which may hold JSON web tokens, which can follow other characters, such
 # as 'id_' or '%3D'. Taking each run whole keeps this linear
-DOTTED_RUN = re.compile(r"[\w.-]+")
+DOTTED_RUN = re.compile(r"(?:[\w.-]|%2E)+", re.IGNORECASE)
+JWT_SPLIT = re.compile(r"(\.|%2E)", re.IGNORECASE)
 
 def _redact_jwts(match: "re.Match[str]") -> str:
-    parts = match[0].split(".")
+    tokens = JWT_SPLIT.split(match[0])
+    parts = tokens[0::2]
+    seps = tokens[1::2]
     result: List[str] = []
     index = 0
     while index < len(parts):
         start = parts[index].find("eyJ")
         if start >= 0 and index + 2 < len(parts) and parts[index + 1]:
             result.append(parts[index][:start] + REDACTED)
+            sep_index = index + 2
             index += 3
         else:
             result.append(parts[index])
+            sep_index = index
             index += 1
-    return ".".join(result)
+        if sep_index < len(seps):
+            result.append(seps[sep_index])
+    return "".join(result)
 
 def redact(data: Any, parent: Optional[str] = None) -> Any:
     """Return a redacted copy of decoded JSON, leaving the original untouched.
@@ -103,7 +150,12 @@ def _redact(data: Any, parent: Optional[str]) -> Any:
             if sensitive and value not in (None, ""):
                 result[safe_key] = REDACTED
             else:
-                result[safe_key] = _redact(value, normalised)
+                next_parent = (
+                    parent
+                    if normalised in TRANSPARENT_PARENTS and parent in SENSITIVE_ID_PARENTS
+                    else normalised
+                )
+                result[safe_key] = _redact(value, next_parent)
         return result
 
     if isinstance(data, list):
@@ -140,17 +192,10 @@ def redact_body(body: str) -> str:
     return f"<non-JSON body omitted, {len(body)} characters>"
 
 def debug_error_body(body: str, content_type: Optional[str] = None) -> str:
-    """An error body for debug logs, including the start of a non-JSON one"""
+    """An error body for debug logs, omitting non-JSON bodies."""
     redacted = redact_body(body)
     if not redacted.startswith("<non-JSON"):
         return redacted
 
-    # Broken JSON cannot be redacted by key, so don't show any of it
-    # including when it follows a byte order mark or an anti-hijacking prefix
-    start = body.lstrip("\ufeff \t\r\n")
-    if start.startswith(("{", "[", '"', ")]}'")):
-        snippet = redacted
-    else:
-        snippet = redact_text(body)[:SNIPPET_LENGTH]
-
-    return f"Non-JSON error body ({redact_text(content_type)}): {snippet}"
+    safe_content_type = re.sub(r"[\r\n]+", " ", redact_text(content_type)).strip()
+    return f"Non-JSON error body ({safe_content_type}): {redacted}"

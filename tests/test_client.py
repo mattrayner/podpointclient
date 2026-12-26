@@ -18,7 +18,6 @@ import pytest
 from datetime import datetime, timezone
 from freezegun import freeze_time
 import json
-import pytz
 from datetime import timedelta
 
 from podpointclient.endpoints import GOOGLE_BASE_URL, PASSWORD_VERIFY, API_BASE_URL, AUTH, CHARGE_SCHEDULES, CHARGES, FIRMWARE, PODS, SESSIONS, UNITS, USERS, CHARGE_OVERRIDE, MOBILE_API_BASE_URL, CHARGERS, CONNECTIVITY_STATUS
@@ -1064,8 +1063,24 @@ async def test_schedule_data_keeps_existing_times(schedules, expected):
 
 async def test_client_creates_a_session_when_none_is_given():
     client = PodPointClient(username="1233", password="1234")
-    assert isinstance(client._session, aiohttp.ClientSession)
-    await client._session.close()
+    assert client._session is None
+    async with client:
+        assert isinstance(client._session, aiohttp.ClientSession)
+        assert client._session.closed is False
+    assert client._session.closed is True
+
+
+def test_client_can_be_instantiated_without_running_event_loop():
+    subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "from podpointclient.client import PodPointClient; "
+            "c = PodPointClient('a@b.com', 'pw'); "
+            "assert c._session is None",
+        ],
+        check=True,
+    )
 
 
 def test_client_module_imports_without_an_event_loop():
@@ -1161,15 +1176,15 @@ async def test_set_schedule_with_an_unreadable_non_201_body_returns_false(failur
 
 
 async def test_set_charge_mode_manual_falls_back_to_pod_home_charge_overrides_on_403():
-    pod = Pod(data={"unit_id": 192724, "ppid": "PSL-266056"})
+    pod = Pod(data={"unit_id": 198765, "ppid": "PSL-123456"})
     with aioresponses() as m:
         m.put(
-            "https://mobile-api.pod-point.com/api3/v5/units/192724/charge-override",
+            "https://mobile-api.pod-point.com/api3/v5/units/198765/charge-override",
             status=403,
             payload={},
         )
         m.post(
-            "https://mobile-api.pod-point.com/chargers/PSL-266056/charge-overrides",
+            "https://mobile-api.pod-point.com/chargers/PSL-123456/charge-overrides",
             status=200,
             payload=[
                 {
@@ -1177,7 +1192,7 @@ async def test_set_charge_mode_manual_falls_back_to_pod_home_charge_overrides_on
                     "requestedAt": "2026-12-23T00:35:00Z",
                     "receivedAt": "2026-12-23T00:35:01Z",
                     "endAt": None,
-                    "chargingStation": {"ppid": "PSL-266056"},
+                    "chargingStation": {"ppid": "PSL-123456"},
                 }
             ],
         )
@@ -1189,20 +1204,20 @@ async def test_set_charge_mode_manual_falls_back_to_pod_home_charge_overrides_on
 
 
 async def test_set_charge_mode_manual_falls_back_to_delegated_controls_when_override_rejected():
-    pod = Pod(data={"unit_id": 192724, "ppid": "PSL-266056"})
+    pod = Pod(data={"unit_id": 198765, "ppid": "PSL-123456"})
     with aioresponses() as m:
         m.put(
-            "https://mobile-api.pod-point.com/api3/v5/units/192724/charge-override",
+            "https://mobile-api.pod-point.com/api3/v5/units/198765/charge-override",
             status=403,
             payload={},
         )
         m.post(
-            "https://mobile-api.pod-point.com/chargers/PSL-266056/charge-overrides",
+            "https://mobile-api.pod-point.com/chargers/PSL-123456/charge-overrides",
             status=403,
             payload={},
         )
         m.patch(
-            "https://mobile-api.pod-point.com/smart-charging/delegated-controls/PSL-266056",
+            "https://mobile-api.pod-point.com/smart-charging/delegated-controls/PSL-123456",
             status=204,
         )
 
@@ -1213,20 +1228,20 @@ async def test_set_charge_mode_manual_falls_back_to_delegated_controls_when_over
 
 
 async def test_set_charge_mode_smart_falls_back_to_pod_home_on_403():
-    pod = Pod(data={"unit_id": 192724, "ppid": "PSL-266056"})
+    pod = Pod(data={"unit_id": 198765, "ppid": "PSL-123456"})
     with aioresponses() as m:
         m.delete(
-            "https://mobile-api.pod-point.com/api3/v5/units/192724/charge-override",
+            "https://mobile-api.pod-point.com/api3/v5/units/198765/charge-override",
             status=403,
             payload={},
         )
         m.delete(
-            "https://mobile-api.pod-point.com/chargers/PSL-266056/charge-overrides",
+            "https://mobile-api.pod-point.com/chargers/PSL-123456/charge-overrides",
             status=404,
             payload={},
         )
         m.patch(
-            "https://mobile-api.pod-point.com/smart-charging/delegated-controls/PSL-266056",
+            "https://mobile-api.pod-point.com/smart-charging/delegated-controls/PSL-123456",
             status=204,
         )
 
@@ -1237,15 +1252,15 @@ async def test_set_charge_mode_smart_falls_back_to_pod_home_on_403():
 
 
 async def test_set_and_delete_charge_override_fall_back_to_pod_home_on_403():
-    pod = Pod(data={"unit_id": 192724, "ppid": "PSL-266056"})
+    pod = Pod(data={"unit_id": 198765, "ppid": "PSL-123456"})
     with aioresponses() as m:
         m.put(
-            "https://mobile-api.pod-point.com/api3/v5/units/192724/charge-override",
+            "https://mobile-api.pod-point.com/api3/v5/units/198765/charge-override",
             status=403,
             payload={},
         )
         m.post(
-            "https://mobile-api.pod-point.com/chargers/PSL-266056/charge-overrides",
+            "https://mobile-api.pod-point.com/chargers/PSL-123456/charge-overrides",
             status=200,
             payload=[
                 {
@@ -1253,17 +1268,17 @@ async def test_set_and_delete_charge_override_fall_back_to_pod_home_on_403():
                     "requestedAt": "2026-12-23T00:35:00Z",
                     "receivedAt": "2026-12-23T00:35:01Z",
                     "endAt": "2026-12-23T01:35:00Z",
-                    "chargingStation": {"ppid": "PSL-266056"},
+                    "chargingStation": {"ppid": "PSL-123456"},
                 }
             ],
         )
         m.delete(
-            "https://mobile-api.pod-point.com/api3/v5/units/192724/charge-override",
+            "https://mobile-api.pod-point.com/api3/v5/units/198765/charge-override",
             status=403,
             payload={},
         )
         m.delete(
-            "https://mobile-api.pod-point.com/chargers/PSL-266056/charge-overrides",
+            "https://mobile-api.pod-point.com/chargers/PSL-123456/charge-overrides",
             status=200,
         )
 
@@ -1272,21 +1287,21 @@ async def test_set_and_delete_charge_override_fall_back_to_pod_home_on_403():
             with patch.object(client.auth, "async_update_access_token", AsyncMock()):
                 override = await client.async_set_charge_override(pod=pod, hours=1)
                 assert override is not None
-                assert override.ppid == "PSL-266056"
+                assert override.ppid == "PSL-123456"
                 assert override.ends_at is not None
                 assert await client.async_delete_charge_override(pod=pod) is True
 
 
 async def test_pod_home_smart_charging_overrides_and_manual_schedules():
-    pod = Pod(data={"unit_id": 192724, "ppid": "PSL-266056"})
+    pod = Pod(data={"unit_id": 198765, "ppid": "PSL-123456"})
     with aioresponses() as m:
         m.get(
-            "https://mobile-api.pod-point.com/smart-charging/delegated-controls/PSL-266056",
+            "https://mobile-api.pod-point.com/smart-charging/delegated-controls/PSL-123456",
             status=200,
             payload={"status": "INACTIVE"},
         )
         m.get(
-            "https://mobile-api.pod-point.com/chargers/PSL-266056/charge-overrides",
+            "https://mobile-api.pod-point.com/chargers/PSL-123456/charge-overrides",
             status=200,
             payload=[
                 {
@@ -1295,19 +1310,19 @@ async def test_pod_home_smart_charging_overrides_and_manual_schedules():
                     "receivedAt": "2026-12-22T10:00:01Z",
                     "endAt": None,
                     "deletedAt": "2026-12-22T11:00:00Z",
-                    "chargingStation": {"ppid": "PSL-266056"},
+                    "chargingStation": {"ppid": "PSL-123456"},
                 },
                 {
                     "id": "ovr-active",
                     "requestedAt": "2026-12-23T00:55:00Z",
                     "receivedAt": "2026-12-23T00:55:01Z",
                     "endAt": None,
-                    "chargingStation": {"ppid": "PSL-266056"},
+                    "chargingStation": {"ppid": "PSL-123456"},
                 },
             ],
         )
         m.get(
-            "https://mobile-api.pod-point.com/chargers/PSL-266056/manual-schedules",
+            "https://mobile-api.pod-point.com/chargers/PSL-123456/manual-schedules",
             status=200,
             payload={
                 "data": [
@@ -1323,7 +1338,7 @@ async def test_pod_home_smart_charging_overrides_and_manual_schedules():
             },
         )
         m.post(
-            "https://mobile-api.pod-point.com/chargers/PSL-266056/charge-overrides",
+            "https://mobile-api.pod-point.com/chargers/PSL-123456/charge-overrides",
             status=200,
             payload=[
                 {
@@ -1331,12 +1346,12 @@ async def test_pod_home_smart_charging_overrides_and_manual_schedules():
                     "requestedAt": "2026-12-23T00:56:00Z",
                     "receivedAt": "2026-12-23T00:56:01Z",
                     "endAt": None,
-                    "chargingStation": {"ppid": "PSL-266056"},
+                    "chargingStation": {"ppid": "PSL-123456"},
                 }
             ],
         )
         m.delete(
-            "https://mobile-api.pod-point.com/chargers/PSL-266056/charge-overrides",
+            "https://mobile-api.pod-point.com/chargers/PSL-123456/charge-overrides",
             status=200,
         )
 
@@ -1390,3 +1405,53 @@ async def test_schedule_data_copies_the_first_day_of_an_incomplete_week(schedule
 
     assert {(d["start_time"], d["end_time"]) for d in data["data"]} == {("01:00:00", "11:00:00")}
     assert [d["end_day"] for d in data["data"]] == [1, 2, 3, 4, 5, 6, 7]
+
+
+async def test_schedule_data_coerces_string_days():
+    schedule = {"start_day": "1", "end_day": "2", "start_time": "23:30:00", "end_time": "05:30:00"}
+    async with aiohttp.ClientSession() as session:
+        client = PodPointClient(username="1233", password="1234", session=session)
+        data = client._schedule_data(enabled=True, pod=Pod(data={"charge_schedules": [schedule]}))["data"]
+
+    assert [d["end_day"] for d in data] == [2, 3, 4, 5, 6, 7, 1]
+
+    full_week = [
+        {
+            "start_day": str(day),
+            "end_day": str(day),
+            "start_time": f"0{day}:00:00",
+            "end_time": f"1{day}:00:00",
+            "status": {"is_active": False},
+        }
+        for day in range(1, 8)
+    ]
+    async with aiohttp.ClientSession() as session:
+        client = PodPointClient(username="1233", password="1234", session=session)
+        weekly = client._schedule_data(enabled=True, pod=Pod(data={"charge_schedules": full_week}))["data"]
+
+    assert [d["start_day"] for d in weekly] == [1, 2, 3, 4, 5, 6, 7]
+    assert [d["end_day"] for d in weekly] == [1, 2, 3, 4, 5, 6, 7]
+
+    bad_schedule = {"start_day": "invalid", "end_day": "9", "start_time": "01:00:00", "end_time": "02:00:00"}
+    async with aiohttp.ClientSession() as session:
+        client = PodPointClient(username="1233", password="1234", session=session)
+        bad_data = client._schedule_data(enabled=True, pod=Pod(data={"charge_schedules": [bad_schedule]}))["data"]
+
+    assert [d["end_day"] for d in bad_data] == [1, 2, 3, 4, 5, 6, 7]
+
+
+async def test_200_write_response_with_unexpected_list_raises_api_error_with_status():
+    pod = Pod(data={"ppid": "PSL-123456", "unit_id": 1234})
+    with aioresponses() as m:
+        m.put(
+            f"{API_BASE_URL}{UNITS}/1234{CHARGE_OVERRIDE}",
+            status=200,
+            payload=[{"unexpected": "list"}],
+        )
+        async with aiohttp.ClientSession() as session:
+            client = PodPointClient(username="user", password="password", session=session)
+            with patch.object(client.auth, "async_update_access_token", AsyncMock()):
+                with pytest.raises(APIError) as exc_info:
+                    await client._async_set_charge_mode(pod, {"requested_at": "2026-01-01T00:00:00Z"})
+
+    assert exc_info.value.status == 200

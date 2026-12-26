@@ -1,7 +1,7 @@
 import pytest
 from re import X
 from datetime import datetime, timezone, timedelta
-import pytz
+from zoneinfo import ZoneInfo
 from podpointclient.helpers.functions import auth_headers, is_temporary_error, lazy_convert_to_datetime, lazy_iso_format_datetime
 import logging
 
@@ -15,7 +15,10 @@ def test_lazy_convert_to_datetime(caplog):
     caplog.set_level(logging.WARNING)
     caplog.clear()
     assert lazy_convert_to_datetime("Break Me") is None
-    assert caplog.record_tuples == [("podpointclient.helpers", logging.WARNING, "Tried to convert 'Break Me' to datetime but got: Invalid isoformat string: 'Break Me'")]
+    assert caplog.record_tuples == [
+        ("podpointclient.helpers.functions", logging.WARNING, "Could not parse datetime (ValueError)")
+    ]
+    assert "Break Me" not in caplog.text
 
     # Unsupported data types
     assert lazy_convert_to_datetime(None) is None
@@ -23,11 +26,11 @@ def test_lazy_convert_to_datetime(caplog):
     assert lazy_convert_to_datetime(False) is None
     assert lazy_convert_to_datetime({}) is None
 
-    ams = pytz.timezone("Europe/Amsterdam")
+    ams = ZoneInfo("Europe/Amsterdam")
 
     # Successful conversions
     assert lazy_convert_to_datetime("2022-01-25T09:00:00+00:00:00") == datetime(2022,1,25,9,0,0, tzinfo=timezone.utc)
-    assert lazy_convert_to_datetime("2022-01-25T09:00:00+01:00:00") == ams.localize(datetime(2022,1,25,9,0,0))
+    assert lazy_convert_to_datetime("2022-01-25T09:00:00+01:00:00") == datetime(2022,1,25,9,0,0, tzinfo=ams)
     assert lazy_convert_to_datetime("2022-01-25T09:00:00Z") == datetime(2022,1,25,9,0,0, tzinfo=timezone.utc)
 
 def test_lazy_iso_format_datetime():
@@ -39,7 +42,9 @@ def test_lazy_iso_format_datetime():
 
 @pytest.mark.parametrize("value, expected", [
     ("2022-01-25T09:00:00+0100", "2022-01-25T09:00:00+01:00"),
+    ("2022-01-25T09:00:00z", "2022-01-25T09:00:00+00:00"),
     ("2022-01-25T09:00:00.5Z", "2022-01-25T09:00:00.500000+00:00"),
+    ("2022-01-25T09:00:00.5z", "2022-01-25T09:00:00.500000+00:00"),
     ("2022-01-25T09:00:00.1234567-0530", "2022-01-25T09:00:00.123456-05:30"),
     ("2022-01-25", "2022-01-25T00:00:00+00:00"),
 ])
@@ -58,6 +63,10 @@ def test_lazy_convert_to_datetime_unusual_formats(value, expected):
     (403, {"error": {"errors": ["x", {"reason": "userRateLimitExceeded"}]}}, True),
     (403, '{"error": {"errors": [{"reason": "forbidden"}]}}', False),
     (403, '{"error": {"errors": 5}}', False),
+    (403, '"Forbidden"', True),
+    (403, "null", True),
+    (403, "[]", True),
+    (403, None, False),
     (400, "[" * 100000 + "]" * 100000, False),
     (400, '{"error": {"message": "INVALID_PASSWORD"}}', False),
     (400, '{"error": {"message": "INVALID_REFRESH_TOKEN"}}', False),

@@ -23,7 +23,7 @@ TEMPORARY_ERROR_REASONS = ("rateLimitExceeded", "userRateLimitExceeded")
 # Google's messages when our API key, rather than the credentials, is the problem
 API_KEY_ERROR_MESSAGES = ("API key not valid", "API key expired")
 
-_LOGGER: logging.Logger = logging.getLogger(__package__)
+_LOGGER: logging.Logger = logging.getLogger(__name__)
 
 def auth_headers(access_token: Optional[str]) -> Dict[str, str]:
     """Given an access token, return the headers we should send to pod point."""
@@ -88,6 +88,9 @@ def is_temporary_error(status: int, body: Any) -> bool:
     if status in (408, 429) or status >= 500:
         return True
 
+    if body is None:
+        return False
+
     try:
         if isinstance(body, str):
             try:
@@ -96,6 +99,8 @@ def is_temporary_error(status: int, body: Any) -> bool:
                 # Pod Point and Google reject credentials with JSON. A 403 page which
                 # is not JSON comes from something in front of them blocking requests
                 return status == 403
+        if not isinstance(body, dict):
+            return status == 403
         error = body["error"]
         message = error.get("message")
         error_status = error.get("status")
@@ -132,8 +137,8 @@ def lazy_convert_to_datetime(date_string: Optional[str]) -> Optional[datetime]:
     if date_string is None or not isinstance(date_string, str):
         return None
 
-    # Convert a 'Z' ending string to +00:00 for correct support
-    date_string = re.sub(r"Z$", "+00:00", date_string)
+    # Convert a 'Z' or 'z' ending string to +00:00 for correct support
+    date_string = re.sub(r"[zZ]$", "+00:00", date_string)
 
     # Python 3.9 and 3.10 only accept offsets with a colon, and fractions of
     # exactly 3 or 6 digits
@@ -150,9 +155,8 @@ def lazy_convert_to_datetime(date_string: Optional[str]) -> Optional[datetime]:
         date_time = datetime.fromisoformat(date_string)
     except ValueError as error:
         _LOGGER.warning(
-            "Tried to convert '%s' to datetime but got: %s",
-            redact_text(date_string),
-            redact_text(error)
+            "Could not parse datetime (%s)",
+            type(error).__name__,
         )
 
     if date_time is not None and date_time.tzinfo is None:
@@ -173,7 +177,8 @@ def build_each(
     build: Callable[[Any], _Built],
     items: Iterable[Any],
     item_type: str,
-    require_one: bool = True
+    require_one: bool = True,
+    status: Optional[int] = None,
 ) -> List[_Built]:
     """Build an object for each item which is not null, skipping any which cannot be read.
 
@@ -193,5 +198,5 @@ def build_each(
                 "Skipping a %s which could not be read (%s)", item_type, type(error).__name__
             )
     if require_one and skipped and not built:
-        raise APIError(f"Unable to read any {item_type} from Pod Point")
+        raise APIError(f"Unable to read any {item_type} from Pod Point", status=status)
     return built

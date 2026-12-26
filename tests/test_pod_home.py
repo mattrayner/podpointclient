@@ -1,6 +1,7 @@
 """Tests for the Pod Home charger endpoints, and for how they fail"""
 from datetime import datetime, timedelta, timezone
 import logging
+import re
 from unittest.mock import AsyncMock, patch
 
 import aiohttp
@@ -10,7 +11,9 @@ import pytest
 from podpointclient.charge_mode import ChargeMode
 from podpointclient.charge_override import ChargeOverride
 from podpointclient.client import PodPointClient
-from podpointclient.errors import APIError, ApiConnectionError, ApiServerError, MfaError
+from podpointclient.errors import (
+    APIError, ApiConnectionError, ApiServerError, AuthError, MfaError, SessionError
+)
 from podpointclient.helpers.api_wrapper import APIWrapper
 from podpointclient.helpers.functions import path_segment
 from podpointclient.helpers.redact import REDACTED, debug_error_body, redact, redact_text
@@ -136,6 +139,9 @@ async def test_list_responses_are_redacted_when_debugging(client, pod, caplog):
     # Then the most recent
     ([{"requestedAt": iso(hours=-1), "endAt": iso(hours=2)},
       {"requestedAt": iso(hours=-2), "endAt": iso(hours=1)}], iso(hours=2), True),
+    # Active timed boost beats open-ended override even without requestedAt
+    ([{"requestedAt": iso()}, {"endAt": iso(hours=1)}], iso(hours=1), True),
+    ([{"endAt": iso(hours=1)}, {"requestedAt": iso()}], iso(hours=1), True),
 ])
 def test_choosing_an_override(pod, payload, ends_at, found):
     override = PodPointClient._parse_charger_charge_override(payload, pod)
@@ -343,3 +349,40 @@ async def test_set_smart_charging_raises_400_when_state_does_not_match(client, p
         with pytest.raises(APIError) as exc_info:
             await client.async_set_smart_charging(pod_home, False)
         assert exc_info.value.status == 400
+
+
+async def test_set_smart_charging_raises_a_server_error_from_the_followup_get(client, pod_home):
+    with aioresponses() as m:
+        m.patch(CONTROLS, status=400, payload={"message": "Request failed with status code 400"})
+        m.get(CONTROLS, status=500, body="Server error")
+        with pytest.raises(ApiServerError) as exc_info:
+            await client.async_set_smart_charging(pod_home, False)
+        assert exc_info.value.status == 500
+
+
+async def test_set_smart_charging_raises_the_400_if_the_status_is_not_known(client, pod_home):
+    with aioresponses() as m:
+        m.patch(CONTROLS, status=400, payload={"message": "Request failed with status code 400"})
+        m.get(CONTROLS, status=422, payload={})
+        with pytest.raises(APIError) as exc_info:
+            await client.async_set_smart_charging(pod_home, False)
+        assert exc_info.value.status == 400
+
+
+@pytest.mark.parametrize("auth_error", [AuthError(401, "Bad token"), SessionError(401, "Expired")])
+async def test_set_smart_charging_reraises_auth_errors_from_followup_get(
+    client, pod_home, auth_error
+):
+    with aioresponses() as m, patch.object(
+        client, "async_get_smart_charging_status", AsyncMock(side_effect=auth_error)
+    ):
+        m.patch(CONTROLS, status=400, payload={"message": "Request failed with status code 400"})
+        with pytest.raises(type(auth_error)):
+            await client.async_set_smart_charging(pod_home, False)
+
+
+async def test_charge_mode_smart_without_an_override_to_delete(client):
+    legacy = Pod(data={"unit_id": 1, "ppid": "PSL-1"})
+    with aioresponses() as m:
+        m.delete(re.compile(f"^{re.escape(LEGACY)}"), status=404, payload={})
+        assert await client.async_set_charge_mode_smart(legacy) is True

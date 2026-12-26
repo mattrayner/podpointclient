@@ -14,7 +14,7 @@ from .charge_override import ChargeOverride
 from .connectivity_status import ConnectivityStatus
 
 
-_LOGGER: logging.Logger = logging.getLogger(__package__)
+_LOGGER: logging.Logger = logging.getLogger(__name__)
 
 
 class StatusName(StringEnum):
@@ -153,7 +153,10 @@ class Firmware:
 class Pod:
     """Representation of a Pod from pod point"""
     def __init__(self, data: Dict[str, Any]) -> None:
-        self.id: Optional[int]                   = data.get('id', None)
+        raw_id = data.get('id', None)
+        if raw_id is not None and (isinstance(raw_id, bool) or not isinstance(raw_id, int)):
+            raise TypeError("Pod id must be an int")
+        self.id: Optional[int]                   = raw_id
         self.name: Optional[str]                 = data.get('name', None)
         self.ppid: Optional[str]                 = data.get('ppid', None)
         self.payg: Optional[bool]                = data.get('payg', None)

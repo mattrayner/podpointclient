@@ -7,7 +7,7 @@ from .helpers.functions import build_each, lazy_convert_to_datetime, lazy_iso_fo
 import json
 
 # {
-# 	"ppid": "PSL-266056",
+# 	"ppid": "PSL-123456",
 # 	"evses": [{
 # 		"id": 1,
 # 		"connectivityState": {

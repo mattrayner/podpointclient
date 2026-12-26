@@ -8,7 +8,7 @@ def test_charge():
     completed_charge_data = charges_data[1]
 
     empty_charge = Charge(data={})
-    assert empty_charge.energy_cost == 0
+    assert empty_charge.energy_cost is None
 
     ongoing_charge = Charge(data=ongoing_charge_data)
     assert 1 == ongoing_charge.id
@@ -97,3 +97,8 @@ def test_charge_accepts_null_values():
 
     assert charge.home is None
     assert charge.location != Charge(data={}).location
+
+
+def test_charge_energy_cost_defaults_to_none():
+    assert Charge({"id": 1}).energy_cost is None
+    assert Charge({"id": 1, "energy_cost": 0}).energy_cost == 0
