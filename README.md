@@ -1,7 +1,9 @@
 # Pod Point Client
 
 > [!IMPORTANT]
-> **Two-factor authentication (2FA) is not supported by Pod Point for third parties.** Pod Point have made an active decision to prevent third parties from requesting SMS verification codes, so accounts with 2FA enabled cannot currently sign in with this library. Disable 2FA in the 'original' Pod Point app to use it.
+> **Two-factor authentication (2FA) is not supported by Pod Point for third parties.** Pod Point have made an active decision to prevent third parties from requesting SMS verification codes, so accounts with 2FA enabled cannot currently sign in with this library.
+>
+> To turn 2FA off, first set up your account and charger in the newer **Pod Home** app. Then go back to the original **Pod Point** app, and turn 2FA off there.
 
 [![GitHub Release][releases-shield]][releases]
 [![GitHub Activity][commits-shield]][commits]
@@ -10,8 +12,20 @@
 ![Project Maintenance][maintenance-shield]
 [![BuyMeCoffee][buymecoffeebadge]][buymecoffee]
 
-_Unofficial API client for [Pod Point][pod_point_web] with a focus on home users._
+_An unofficial Python library for reading and controlling [Pod Point][pod_point_web] home car chargers._
 
+With it, a Python program can sign in to your Pod Point account, see what your charger is doing, read your past charges, and start or stop charging. It talks to Pod Point's servers over the internet, as their app does, and not directly to the charger.
+
+> **Only want to use your charger in Home Assistant?** You don't need this library. Install the [Pod Point integration](https://github.com/mattrayner/pod-point-home-assistant-component) instead, which uses it for you.
+
+## Before you start
+
+You need:
+
+* Python 3.11 or newer. Run `python3 --version` to check.
+* The email address and password you use in the Pod Point or Pod Home app.
+* A home charger which shows in that app.
+* Two-factor authentication turned **off** on that account (see the top of this page).
 
 ## Installation
 
@@ -19,11 +33,85 @@ _Unofficial API client for [Pod Point][pod_point_web] with a focus on home users
 pip install podpointclient
 ```
 
-Requires Python 3.11 or newer and aiohttp 3.9 or newer.
+This also installs [aiohttp](https://docs.aiohttp.org), which it uses to make requests.
 
-## Usage
+## Your first program
 
-The [Pod Point Client][pod_point_client] supports the following methods:
+Save this as `charger.py`, with your own email address and password, then run `python3 charger.py`. It only reads, so it can't change anything:
+
+```python
+import asyncio
+
+from podpointclient.client import PodPointClient
+
+
+async def main():
+    async with PodPointClient(username="you@example.com", password="your-password") as client:
+        for pod in await client.async_get_all_pods():
+            print("Charger:", pod.ppid)
+            print("Status:", [status.name for status in pod.statuses])
+
+        for charge in await client.async_get_charges(perpage=3):
+            print("Charge:", charge.starts_at, charge.kwh_used, "kWh")
+
+
+asyncio.run(main())
+```
+
+Every method which talks to Pod Point starts with `async_`, and needs `await` in front of it, inside an `async def` function. [Python's guide to asyncio](https://docs.python.org/3/library/asyncio.html) explains why. You don't need to sign in yourself: it happens with the first request.
+
+Don't share a file which has your password in it.
+
+## Words used here
+
+Word | Meaning
+---|---
+Pod | A charger.
+PPID | The number of your charger, such as `PSL-123456`.
+Boost, or charge override | Charging now for a set time, whatever the schedule says.
+Schedule | The times of the week when charging is allowed.
+Pod Home | Pod Point's newer app. Chargers which have moved to it are controlled differently: see [Pod Home chargers](#pod-home-chargers).
+Smart charging | Pod Point choose when to charge.
+Basic charging mode | What a Pod Home charger does while smart charging is off: follow its schedule, or be always on.
+
+## The full example
+
+[`example.py`](https://github.com/mattrayner/podpointclient/blob/main/example.py) shows everything the library can do, with comments. Download it, or clone this repository, then run it:
+
+```bash
+python3 example.py
+```
+
+It asks for your email address and password, or reads them from the `PODPOINT_EMAIL` and `PODPOINT_PASSWORD` environment variables. It then shows your account, charger, linked car, schedule and last charges, and changes nothing.
+
+Add **one** of these to change your charger. These act on your real charger:
+
+Command | What it does
+---|---
+`python3 example.py --boost 30` | Charge now, for 30 minutes
+`python3 example.py --stop-boost` | End a boost early
+`python3 example.py --smart-charging on` | Let Pod Point choose when to charge (or `off`)
+`python3 example.py --basic-mode always-on` | While smart charging is off, charge whenever the car is plugged in (or `scheduled`). Pod Home chargers only
+`python3 example.py --schedule on` | Only charge at the scheduled times (or `off`, for any time). Not for Pod Home chargers
+
+If you have several chargers, choose one with `--charger PSL-123456`. Add `--debug` to see each request.
+
+## Pod Home chargers
+
+`async_get_all_pods` does not say whether Pod Home manages a charger. Ask first, and store the answer on the pod, because `pod.is_pod_home`, `pod.charge_mode` and the methods which change the charge mode all depend on it:
+
+```python
+smart_charging = await client.async_get_smart_charging(pod)
+if smart_charging is not None:  # None means that it is not managed by Pod Home
+    pod.smart_charging_status = smart_charging.status  # "ACTIVE" or "INACTIVE"
+    pod.vehicle = smart_charging.primary_vehicle  # None if no car is linked
+```
+
+The basic charging mode only matters while smart charging is off. Starting a boost or turning smart charging off also ends `always on`, so set it again afterwards if you want it.
+
+## All methods
+
+`_Pod_` is one of the objects which `async_get_all_pods` returns.
 
 Method | Description
 ---|---
@@ -32,7 +120,7 @@ Method | Description
 `async_get_all_pods(perpage=5, includes=None)` | *Get all pods from a user's account* - Returns a list of `Pod` objects. Optional `includes` can be used to change what will be returned. Defaults to all data.
 `async_get_pods(perpage=5, page=1, includes=None)` | *Get pods from a user's account* - Returns a list of `Pod` objects. `perpage` can be 'all', or a number. Can get additional pages with `page` attribute. `includes` is a list of additional information pulled for the Pod. Pass an empty list to `includes` for minimal information or `None` for full data (defaults to `None`).
 `async_get_pod(pod_id=1234)` | *Gets an individual pod* - Returns a single `Pod`, or `None` if there is no match. *_NOTE: The Pod Point API does not support a single-pod return so this method gets all pods and filters._*
-`async_set_schedule(enabled=_bool_, pod=_Pod_)` | *Updates a pod with a week of schedules that will enable or disable charging* - See setting charging schedules for more information on how this works.
+`async_set_schedule(enabled=_bool_, pod=_Pod_)` | *Updates a pod with a week of schedules that will enable or disable charging* - See [Setting charging schedules](#setting-charging-schedules) for more information on how this works.
 `async_get_all_charges(perpage=50)` | *Get all charges from a user's account* - Returns a list of `Charge` objects.
 `async_get_charges(perpage=5, page=1)` | *Get charges for a user* - Returns a list of `Charge` objects. `perpage` can be 'all', or a number. Can get additional pages with `page` attribute.
 `async_get_firmware(pod=_Pod_)` | *Get firmware information for a pod* - Returns a list of `Firmware` objects.
@@ -52,22 +140,7 @@ Method | Description
 `async_set_basic_charge_mode_scheduled(pod=_Pod_)` | *Return a Pod Home charger to its schedule* - Returns a boolean.
 `async_get_connectivity_status(pod=_Pod_)` | *Get the current connectivity status for a pod* - Returns a `ConnectivityStatus` object.
 
-### Example
-
-Included in the project is `example.py` which walks through a common scenario:
-
-1. Get all pods
-1. Get firmware and serial number data for one pod
-1. Get information from the last charge, the charge override and the connectivity status
-1. Refresh the access token
-
-It only reads from your account. With `--write` it also changes your first charger: it disables the charging schedule, then sets and deletes a charge override.
-
-The email address and password are read from the `PODPOINT_EMAIL` and `PODPOINT_PASSWORD` environment variables, or you are prompted for them:
-
-```bash
-python3 example.py
-```
+## More detail
 
 ### Pagination
 
@@ -104,7 +177,7 @@ If Pod Point reject the access token with a `401`, the client refreshes it and r
 Error | Meaning
 ---|---
 `AuthError`, `SessionError` | *The email, password or refresh token was rejected* - Ask the user to sign in again.
-`MfaRequired` | *The password was accepted and an SMS code is needed* - See two-step verification. A subclass of `AuthError`.
+`MfaRequired` | *The password was accepted and an SMS code is needed* - See [Two-step verification](#two-step-verification). A subclass of `AuthError`.
 `MfaInvalidCode` | *The SMS code was wrong* - Ask for the code again. A subclass of `MfaError`.
 `MfaError` | *The SMS challenge could not be started or completed, including when the verification service could not be reached. `async_start_mfa` also raises it, with the response's `status`, for rate limiting or server errors* - A subclass of `AuthError`.
 `ApiConnectionError` | *Pod Point could not be reached* - Retry later.
@@ -134,7 +207,7 @@ If you want to contribute to this please read the [Contribution guidelines](CONT
 [buymecoffee]: https://www.buymeacoffee.com/mattrayner
 [buymecoffeebadge]: https://img.shields.io/badge/buy%20me%20a%20coffee-donate-yellow.svg?style=for-the-badge
 [commits-shield]: https://img.shields.io/github/commit-activity/y/mattrayner/podpointclient.svg?style=for-the-badge
-[commits]: https://github.com/mattrayner/podpointclient/commits/master
+[commits]: https://github.com/mattrayner/podpointclient/commits/main
 [license-shield]: https://img.shields.io/github/license/mattrayner/podpointclient.svg?style=for-the-badge
 [maintenance-shield]: https://img.shields.io/badge/maintainer-Matt%20Rayner-blue.svg?style=for-the-badge
 [releases-shield]: https://img.shields.io/github/release/mattrayner/podpointclient.svg?style=for-the-badge
