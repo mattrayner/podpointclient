@@ -136,7 +136,8 @@ def test_personal_details_are_redacted(name):
         "email", "displayName", "idToken", "refreshToken", "localId", "access_token",
         "refresh_token", "id_token", "ppid", "first_name", "last_name", "uid", "uuid",
         "lat", "lng", "address_id", "address1", "town", "postcode", "serialNumber",
-        "enodeUserId", "unit_id", "user_id",
+        "enodeUserId", "unit_id", "user_id", "enodeVehicleId", "vehicleRegistrationPlate",
+        "thirdPartyManagerProviderId", "brand", "model", "colour",
     }
 
     def mark(value, key=""):
@@ -148,4 +149,6 @@ def test_personal_details_are_redacted(name):
 
     redacted = json.dumps(redact(mark(reply(name)["body"])))
     assert "PERSONAL" not in redacted, redacted
+    # Every UUID in the recording was made up in this form
+    assert "00000000-0000-4000" not in redacted, redacted
     assert REDACTED in redacted or name not in ("pods", "user", "sign_in")

@@ -761,7 +761,11 @@ class PodPointClient:
                 return None
             raise
 
-        return SmartCharging(await self._handle_json_response(response=response))
+        if response.status == 204:
+            response.release()
+            return None
+        data = await self._handle_json_response(response=response)
+        return SmartCharging(data) if data is not None else None
 
     async def async_set_smart_charging(self, pod: Pod, enabled: bool) -> bool:
         """Enable or disable Pod Home delegated smart charging."""
