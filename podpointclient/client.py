@@ -1,6 +1,6 @@
 """PodPoint Basic API Client."""
 import asyncio
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from datetime import UTC, datetime, timedelta
 import logging
 from typing import Any, TypeVar
@@ -218,23 +218,18 @@ class PodPointClient:
         pods = await self.async_get_all_pods()
         return next((pod for pod in pods if pod.id == pod_id), None)
 
-    async def async_set_schedule(self, enabled: bool, pod: Pod) -> bool:
-        """Send data from the API."""
+    async def _async_put_schedules(self, pod: Pod, body: dict[str, Any]) -> bool:
+        """Sign in and PUT a charge-schedules payload for the given pod."""
         await self._signing_in(self.auth.async_update_access_token())
 
         unit_id = pod.unit_id
-
-        _LOGGER.debug(
-            "Updating pod schedule (enabled=%s)",
-            enabled
-        )
 
         response = await self._request(
             "put",
             url=self._url_from_path(
                 path=f"{UNITS}/{path_segment(unit_id)}{CHARGE_SCHEDULES}"),
             params=self._generate_complete_params(params=None),
-            body=self._schedule_data(enabled=enabled, pod=pod)
+            body=body,
         )
 
         #  Quick exit if the response code is 201
@@ -260,6 +255,28 @@ class PodPointClient:
             text
         )
         return False
+
+    async def async_set_schedule(self, enabled: bool, pod: Pod) -> bool:
+        """Send data from the API."""
+        _LOGGER.debug(
+            "Updating pod schedule (enabled=%s)",
+            enabled
+        )
+        return await self._async_put_schedules(
+            pod=pod,
+            body=self._schedule_data(enabled=enabled, pod=pod),
+        )
+
+    async def async_set_schedules(
+        self, pod: Pod, schedules: Sequence[Schedule]
+    ) -> bool:
+        """Set explicit charge schedules for a pod."""
+        body = self._schedules_body(schedules)
+        _LOGGER.debug(
+            "Updating pod schedules (%s entries)",
+            len(body["data"]),
+        )
+        return await self._async_put_schedules(pod=pod, body=body)
 
     async def async_get_all_charges(
         self,
@@ -862,6 +879,41 @@ class PodPointClient:
         except ValueError:
             return None
         return day if 1 <= day <= 7 else None
+
+    def _schedules_body(self, schedules: Sequence[Schedule]) -> dict[str, Any]:
+        """Validate and serialize explicit schedules for the charge-schedules endpoint."""
+        if not schedules:
+            raise ValueError("At least one schedule is required")
+
+        normalized: list[Schedule] = []
+        for schedule in schedules:
+            start_day = self._coerce_day(schedule.start_day)
+            if start_day is None:
+                raise ValueError(f"Invalid schedule start_day: {schedule.start_day!r}")
+            if schedule.end_day is None:
+                end_day = start_day
+            else:
+                coerced_end = self._coerce_day(schedule.end_day)
+                if coerced_end is None:
+                    raise ValueError(f"Invalid schedule end_day: {schedule.end_day!r}")
+                end_day = coerced_end
+            if not (
+                isinstance(schedule.start_time, str)
+                and schedule.start_time.strip()
+                and isinstance(schedule.end_time, str)
+                and schedule.end_time.strip()
+            ):
+                raise ValueError("Schedule start_time and end_time are required")
+            normalized.append(
+                Schedule(
+                    start_day=start_day,
+                    start_time=schedule.start_time,
+                    end_day=end_day,
+                    end_time=schedule.end_time,
+                    status=ScheduleStatus(is_active=bool(schedule.is_active)),
+                )
+            )
+        return {"data": [item.dict for item in normalized]}
 
     def _schedule_data(self, enabled: bool, pod: Pod | None = None) -> dict[str, Any]:
         """Generate a new schedule body with all the enable attributes set to the `enabled` value"""
