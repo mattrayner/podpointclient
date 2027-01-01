@@ -1,5 +1,9 @@
 # Pod Point Client Changelog
 
+## 2.4.0
+
+* Add `async_set_schedules(pod, schedules)` to write an explicit list of charging schedules for a pod (including Pod Home chargers)
+
 ## 2.3.1
 
 * Redact more from debug logs: `Authorization` and API key headers, encoded email addresses, phone numbers and vehicle registrations in URLs, more charger numbers, and the ids of charges, addresses, accounts and boosts

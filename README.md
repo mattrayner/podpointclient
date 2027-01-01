@@ -121,6 +121,7 @@ Method | Description
 `async_get_pods(perpage=5, page=1, includes=None)` | *Get pods from a user's account* - Returns a list of `Pod` objects. `perpage` can be 'all', or a number. Can get additional pages with `page` attribute. `includes` is a list of additional information pulled for the Pod. Pass an empty list to `includes` for minimal information or `None` for full data (defaults to `None`).
 `async_get_pod(pod_id=1234)` | *Gets an individual pod* - Returns a single `Pod`, or `None` if there is no match. *_NOTE: The Pod Point API does not support a single-pod return so this method gets all pods and filters._*
 `async_set_schedule(enabled=_bool_, pod=_Pod_)` | *Updates a pod with a week of schedules that will enable or disable charging* - See [Setting charging schedules](#setting-charging-schedules) for more information on how this works.
+`async_set_schedules(pod=_Pod_, schedules=_Sequence[Schedule]_)` | *Replaces a pod's charging schedules with an explicit list of `Schedule` objects* - Returns a boolean. Works for both Pod Home and legacy chargers.
 `async_get_all_charges(perpage=50)` | *Get all charges from a user's account* - Returns a list of `Charge` objects.
 `async_get_charges(perpage=5, page=1)` | *Get charges for a user* - Returns a list of `Charge` objects. `perpage` can be 'all', or a number. Can get additional pages with `page` attribute.
 `async_get_firmware(pod=_Pod_)` | *Get firmware information for a pod* - Returns a list of `Firmware` objects.

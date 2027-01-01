@@ -4,7 +4,7 @@ from podpointclient.errors import APIError, ApiConnectionError
 import subprocess
 import sys
 
-from aioresponses import aioresponses
+from aioresponses import CallbackResult, aioresponses
 import aiohttp
 from podpointclient.client import PodPointClient
 from typing import List
@@ -12,6 +12,7 @@ from podpointclient.pod import Pod, Firmware
 from podpointclient.charge import Charge
 from podpointclient.charge_override import ChargeOverride
 from podpointclient.connectivity_status import ConnectivityStatus, Evse
+from podpointclient.schedule import Schedule, ScheduleStatus
 from podpointclient.user import User
 from podpointclient.errors import ChargeOverrideValidationError
 import pytest
@@ -1604,3 +1605,165 @@ async def test_manual_schedules_string_false_and_none_camel_case_fallback():
     )
     assert schedules[0].status.is_active is False
     assert schedules[1].status.is_active is True
+
+
+async def test_async_set_schedules_sends_explicit_body_and_returns_true_on_201():
+    pod = Pod(data={"unit_id": 198765})
+    schedules = [
+        Schedule(
+            start_day=1,
+            start_time="23:30:00",
+            end_day=2,
+            end_time="05:30:00",
+            status=ScheduleStatus(is_active=True),
+            uid="existing-uid-1",
+        ),
+        Schedule(
+            start_day="3",  # type: ignore[arg-type]
+            start_time="08:00:00",
+            end_day=None,
+            end_time="10:00:00",
+            status=ScheduleStatus(is_active=False),
+            uid="existing-uid-2",
+        ),
+    ]
+    captured: list[tuple[str, dict[str, object]]] = []
+    expected_url = f"{API_BASE_URL}{UNITS}/198765{CHARGE_SCHEDULES}"
+
+    def _capture_put(url, **kwargs):
+        captured.append((str(url), kwargs["json"]))
+        return CallbackResult(status=201, payload={"data": []})
+
+    with aioresponses() as m:
+        m.put(expected_url, callback=_capture_put)
+
+        async with aiohttp.ClientSession() as session:
+            client = PodPointClient(username="user", password="password", session=session)
+            with patch.object(client.auth, "async_update_access_token", AsyncMock()):
+                result = await client.async_set_schedules(pod=pod, schedules=schedules)
+
+    assert result is True
+    assert len(captured) == 1
+    assert captured[0][0] == expected_url
+    assert captured[0][1] == {
+        "data": [
+            {
+                "start_day": 1,
+                "start_time": "23:30:00",
+                "end_day": 2,
+                "end_time": "05:30:00",
+                "status": {"is_active": True},
+            },
+            {
+                "start_day": 3,
+                "start_time": "08:00:00",
+                "end_day": 3,
+                "end_time": "10:00:00",
+                "status": {"is_active": False},
+            },
+        ]
+    }
+
+
+async def test_async_set_schedules_returns_false_on_non_201():
+    pod = Pod(data={"unit_id": 198765})
+    schedules = [
+        Schedule(
+            start_day=1,
+            start_time="00:00:00",
+            end_day=1,
+            end_time="05:00:00",
+            status=ScheduleStatus(is_active=True),
+        )
+    ]
+
+    with aioresponses() as m:
+        m.put(f"{API_BASE_URL}{UNITS}/198765{CHARGE_SCHEDULES}", status=200, payload={})
+
+        async with aiohttp.ClientSession() as session:
+            client = PodPointClient(username="user", password="password", session=session)
+            with patch.object(client.auth, "async_update_access_token", AsyncMock()):
+                assert await client.async_set_schedules(pod=pod, schedules=schedules) is False
+
+    response_400 = AsyncMock(status=400)
+    response_400.text = AsyncMock(return_value="bad request")
+    response_400.close = Mock()
+    response_400.release = Mock()
+    async with aiohttp.ClientSession() as session:
+        client = PodPointClient(username="user", password="password", session=session)
+        with patch.object(client.auth, "async_update_access_token", AsyncMock()), \
+                patch.object(client, "_request", AsyncMock(return_value=response_400)):
+            assert await client.async_set_schedules(pod=pod, schedules=schedules) is False
+
+
+@pytest.mark.parametrize(
+    "schedules",
+    [
+        [],
+        [
+            Schedule(
+                start_day=0,
+                start_time="00:00:00",
+                end_day=1,
+                end_time="05:00:00",
+                status=ScheduleStatus(is_active=True),
+            )
+        ],
+        [
+            Schedule(
+                start_day="invalid",  # type: ignore[arg-type]
+                start_time="00:00:00",
+                end_day=1,
+                end_time="05:00:00",
+                status=ScheduleStatus(is_active=True),
+            )
+        ],
+        [
+            Schedule(
+                start_day=1,
+                start_time="00:00:00",
+                end_day=8,
+                end_time="05:00:00",
+                status=ScheduleStatus(is_active=True),
+            )
+        ],
+        [
+            Schedule(
+                start_day=1,
+                start_time=None,
+                end_day=1,
+                end_time="05:00:00",
+                status=ScheduleStatus(is_active=True),
+            )
+        ],
+        [
+            Schedule(
+                start_day=1,
+                start_time="   ",
+                end_day=1,
+                end_time="05:00:00",
+                status=ScheduleStatus(is_active=True),
+            )
+        ],
+        [
+            Schedule(
+                start_day=1,
+                start_time="00:00:00",
+                end_day=1,
+                end_time="",
+                status=ScheduleStatus(is_active=True),
+            )
+        ],
+    ],
+)
+async def test_async_set_schedules_rejects_invalid_schedules_without_network(schedules):
+    pod = Pod(data={"unit_id": 198765})
+    async with aiohttp.ClientSession() as session:
+        client = PodPointClient(username="user", password="password", session=session)
+        with patch.object(client, "_signing_in", AsyncMock()) as signing_in, \
+                patch.object(client, "_request", AsyncMock()) as request:
+            with pytest.raises(ValueError):
+                await client.async_set_schedules(pod=pod, schedules=schedules)
+
+    signing_in.assert_not_called()
+    request.assert_not_called()
